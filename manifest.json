@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/K3ntas/jellyfin-plugin-ratings/main/images/logo.png",
     "versions": [
       {
+        "version": "1.0.401.0",
+        "changelog": "Five-star display modes now rate in whole stars (or half stars), show every rating out of 5, and the Minimum/Maximum Rating settings are set in stars, so 5 stars can be given with a maximum of 5. The stars no longer slide sideways under the pointer while hovering. Latest Media and its badge no longer list media that has been on the server for weeks as new again after a library scan.",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/K3ntas/jellyfin-plugin-ratings/releases/download/v1.0.401.0/Jellyfin.Plugin.Ratings_1.0.401.0.zip",
+        "checksum": "a586cd101b926653f13ae271c5cc689f",
+        "timestamp": "2026-12-05T20:50:00Z"
+      },
+      {
         "version": "1.0.400.0",
         "changelog": "Favorite film rows on profiles save again. Ratings can be changed on phones and tablets (a tap on the stars always opens the rating window). Error messages and confirmations show again on Jellyfin 12. Users see the status of their own deletion requests. Mobile and layout fixes: sort-by-rating buttons fit on phones, the plugin settings page no longer runs off the right edge, admin request tabs wrap on phones, Profile Settings buttons stay visible, no double asterisks on request form labels.",
         "targetAbi": "10.11.0.0",

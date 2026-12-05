@@ -244,7 +244,7 @@ namespace Jellyfin.Plugin.Ratings
         /// items without a path; the Guid is the last resort. This - not the volatile Guid/DateCreated -
         /// is what we remember, so a re-add or refresh of an existing file is recognised as already-seen.
         /// </summary>
-        private static string GetContentKey(BaseItem item)
+        internal static string GetContentKey(BaseItem item)
         {
             var kind = item.GetType().Name;
 
@@ -504,18 +504,23 @@ namespace Jellyfin.Plugin.Ratings
         /// </summary>
         private void HandleItem(BaseItem? item)
         {
-            var config = Plugin.Instance?.Configuration;
-            if (config?.EnableNewMediaNotifications != true)
-            {
-                return;
-            }
-
             if (item is not (Movie or Series or Episode))
             {
                 return;
             }
 
             var key = GetContentKey(item);
+
+            var config = Plugin.Instance?.Configuration;
+            if (config?.EnableNewMediaNotifications != true)
+            {
+                // Still note when the file was first seen. Latest Media dates items by it when a
+                // scan gives an old file a new "date added" (issue #106), and that list is shown
+                // whether or not notifications are on. Nothing is announced; an item seen while
+                // notifications were off is also, correctly, not announced if they are turned on.
+                _repository.MarkSeenMedia(key);
+                return;
+            }
 
             // Library & path exclusion filter (e.g. YouTube feeds, trailers, podcasts)
             if (IsItemExcluded(item, config.NotificationExcludedPaths, _libraryManager))

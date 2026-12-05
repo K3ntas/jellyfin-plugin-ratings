@@ -106,13 +106,13 @@
                             <div class="inputContainer">
                                 <label class="inputLabel inputLabelUnfocused" for="txtMinRating">Minimum Rating</label>
                                 <input id="txtMinRating" type="number" is="emby-input" min="1" max="10" step="1" />
-                                <div class="fieldDescription">Minimum rating value (default: 1). 1 lets users go all the way down to 0.1; a higher number blocks ratings below it.</div>
+                                <div class="fieldDescription" id="descMinRating">Minimum rating value (default: 1). 1 lets users go all the way down to 0.1; a higher number blocks ratings below it.</div>
                             </div>
 
                             <div class="inputContainer">
                                 <label class="inputLabel inputLabelUnfocused" for="txtMaxRating">Maximum Rating</label>
                                 <input id="txtMaxRating" type="number" is="emby-input" min="1" max="10" step="1" />
-                                <div class="fieldDescription">Maximum rating value (default: 10)</div>
+                                <div class="fieldDescription" id="descMaxRating">Maximum rating value (default: 10)</div>
                             </div>
 
                             <div class="inputContainer">
@@ -123,8 +123,9 @@
                                     <option value="5-stars-half">5 Stars with Half-Star (Plex-like)</option>
                                 </select>
                                 <div class="fieldDescription">
-                                    Choose how rating stars are displayed. 10 Stars shows all 10 clickable stars.
-                                    5 Stars shows 5 larger stars (each = 2 points). Half-Star allows clicking left/right half for odd/even values.
+                                    Choose how rating stars are displayed. 10 Stars shows all 10 clickable stars and allows decimals.
+                                    5 Stars rates in whole stars (1-5); Half-Star also allows half stars. In both 5-star modes ratings
+                                    are shown out of 5 and the minimum/maximum above are in stars.
                                 </div>
                             </div>
 
@@ -2385,10 +2386,60 @@
                 }
             }
 
+            // Minimum/Maximum Rating are in stars when ratings are shown as five stars (issue #107):
+            // an admin who picks five stars thinks in 1-5, and the server reads them that way.
+            function isFiveStarMode() {
+                var sel = document.getElementById('selectStarDisplayMode');
+                var mode = sel ? sel.value : '10-stars';
+                return mode === '5-stars' || mode === '5-stars-half';
+            }
+
+            var lastRangeFiveStar = null;
+            function syncRatingRangeToMode(convert) {
+                var five = isFiveStarMode();
+                var top = five ? 5 : 10;
+                // Switching the mode on the page converts the numbers, so "max 5 stars" becomes
+                // "max 10" rather than silently capping ten-star ratings at 5 (and back).
+                var factor = (convert && lastRangeFiveStar !== null && lastRangeFiveStar !== five) ? (five ? 0.5 : 2) : 1;
+                ['txtMinRating', 'txtMaxRating'].forEach(function (id) {
+                    var el = document.getElementById(id);
+                    if (!el) return;
+                    el.max = top;
+                    var v = parseInt(el.value, 10);
+                    if (isNaN(v)) return;
+                    if (factor !== 1) v = id === 'txtMinRating' && v <= 1 ? 1 : Math.round(v * factor);
+                    el.value = Math.max(1, Math.min(top, v));
+                });
+                lastRangeFiveStar = five;
+                var minDesc = document.getElementById('descMinRating');
+                var maxDesc = document.getElementById('descMaxRating');
+                if (minDesc) {
+                    minDesc.textContent = five
+                        ? 'Lowest rating allowed, in stars (default: 1). 1 lets users pick any star; a higher number blocks ratings below it.'
+                        : 'Minimum rating value (default: 1). 1 lets users go all the way down to 0.1; a higher number blocks ratings below it.';
+                }
+                if (maxDesc) {
+                    maxDesc.textContent = five
+                        ? 'Highest rating allowed, in stars (default: 5).'
+                        : 'Maximum rating value (default: 10)';
+                }
+            }
+
             // Star Widget Styling - Live Preview
             function updateStarWidgetPreview() {
                 var preview = document.getElementById('starWidgetPreview');
                 if (!preview) return;
+
+                // The preview numbers follow the star mode, as the real widget does.
+                var fiveScale = isFiveStarMode();
+                var previewStatsEl = document.getElementById('previewStats');
+                var previewYourEl = document.getElementById('previewYourRating');
+                if (previewStatsEl) {
+                    previewStatsEl.innerHTML = '<span style="font-weight: 600;">' + (fiveScale ? '4.0' : '8.0') + '</span>/' + (fiveScale ? '5' : '10') + ' - 5 ratings';
+                }
+                if (previewYourEl) {
+                    previewYourEl.textContent = 'Your rating: ' + (fiveScale ? '4/5' : '8/10') + ' (click stars to edit)';
+                }
 
                 // Text visibility
                 var showStats = document.getElementById('chkShowRatingStats');
@@ -2504,6 +2555,14 @@
                     var el = document.getElementById(id);
                     if (el) el.addEventListener('change', updateStarWidgetPreview);
                 });
+
+                var modeSelect = document.getElementById('selectStarDisplayMode');
+                if (modeSelect) {
+                    modeSelect.addEventListener('change', function () {
+                        syncRatingRangeToMode(true);
+                        updateStarWidgetPreview();
+                    });
+                }
 
                 // Background color picker + opacity
                 var bgColorPicker = document.getElementById('colorStarWidgetBg');
@@ -2926,6 +2985,7 @@
 
                     // Star display options
                     document.querySelector('#selectStarDisplayMode').value = config.StarDisplayMode || '10-stars';
+                    syncRatingRangeToMode();
                     document.querySelector('#chkQuickRatingMode').checked = config.QuickRatingMode === true;
 
                     // Star widget text options
