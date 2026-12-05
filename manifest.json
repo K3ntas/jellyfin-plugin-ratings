@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/K3ntas/jellyfin-plugin-ratings/main/images/logo.png",
     "versions": [
       {
+        "version": "2.0.423.0",
+        "changelog": "Five-star modes rate in whole or half stars and show ratings out of 5; the minimum and maximum rating settings are in stars there (#107). Latest Media no longer shows media that has been in the library for days as new after a library scan (#106).",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/K3ntas/jellyfin-plugin-ratings/releases/download/v2.0.423.0/Jellyfin.Plugin.Ratings_2.0.423.0.zip",
+        "checksum": "cf72415a87662c0efe9a6238548bf101",
+        "timestamp": "2026-12-05T20:00:00Z"
+      },
+      {
         "version": "2.0.422.0",
         "changelog": "Favorite film rows on profiles save again (#105). Ratings can be changed on phones and tablets: a tap on the stars now always opens the rating window (#101). Save errors and confirmations show again on Jellyfin 12. Users see the status of their own deletion requests. Mobile and layout fixes: sort-by-rating buttons fit on phones, the plugin settings page no longer runs off the right edge, admin request tabs wrap on phones, Profile Settings buttons stay visible, no double asterisks on request form labels.",
         "targetAbi": "10.11.0.0",

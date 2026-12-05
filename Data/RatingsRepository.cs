@@ -1446,12 +1446,45 @@ namespace Jellyfin.Plugin.Ratings.Data
                 return;
             }
 
+            // Only the FIRST sighting is kept. That time is what Latest Media falls back on when a
+            // scan hands an old file a fresh "date added" (issue #106), so a later call must never
+            // move it forward - and skipping the rewrite also saves a disk write per event.
             lock (_lock)
             {
-                _seenMediaKeys[key] = DateTime.UtcNow;
+                if (!_seenMediaKeys.TryAdd(key, DateTime.UtcNow))
+                {
+                    return;
+                }
             }
 
             _ = SaveSeenMediaKeysAsync();
+        }
+
+        /// <summary>
+        /// Returns when each content key was first seen, for the keys that have been.
+        /// </summary>
+        /// <param name="keys">Stable content keys.</param>
+        /// <returns>First-seen time (UTC) per known key.</returns>
+        public Dictionary<string, DateTime> GetSeenMediaTimes(IEnumerable<string> keys)
+        {
+            var result = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+            if (keys == null)
+            {
+                return result;
+            }
+
+            lock (_lock)
+            {
+                foreach (var key in keys)
+                {
+                    if (!string.IsNullOrEmpty(key) && _seenMediaKeys.TryGetValue(key, out var seenAt))
+                    {
+                        result[key] = seenAt;
+                    }
+                }
+            }
+
+            return result;
         }
 
         /// <summary>
@@ -1473,7 +1506,8 @@ namespace Jellyfin.Plugin.Ratings.Data
                 {
                     if (!string.IsNullOrEmpty(key))
                     {
-                        _seenMediaKeys[key] = now;
+                        // Keep an earlier first sighting if there is one.
+                        _seenMediaKeys.TryAdd(key, now);
                     }
                 }
             }

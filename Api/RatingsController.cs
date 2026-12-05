@@ -90,19 +90,77 @@ namespace Jellyfin.Plugin.Ratings.Api
         }
 
         /// <summary>
-        /// The lowest rating the server accepts.
+        /// The lowest rating the server accepts, on the stored 0-10 scale.
         /// </summary>
         /// <remarks>
         /// MinRating is a whole number that has always defaulted to 1, and every existing server has
         /// that 1 saved in its config. Since ratings gained a decimal the stars go down to 0.1, so
         /// comparing against MinRating as-is rejected every rating under 1 with a 400 and the low
         /// picks silently never saved. 1 (or less) now means "the lowest star, 0.1"; a minimum an
-        /// admin deliberately raised above 1 is still enforced.
+        /// admin deliberately raised above 1 is still enforced. In the five-star modes the setting
+        /// is in stars, each worth two stored points (issue #107).
         /// </remarks>
         private static double MinAllowedRating(global::Jellyfin.Plugin.Ratings.Configuration.PluginConfiguration? config)
         {
             var min = config?.MinRating ?? 1;
-            return min <= 1 ? 0.1 : min;
+            if (min <= 1)
+            {
+                return 0.1;
+            }
+
+            return IsFiveStarMode(config) ? Math.Min(min, 5) * 2 : min;
+        }
+
+        /// <summary>
+        /// The highest rating the server accepts, on the stored 0-10 scale.
+        /// </summary>
+        /// <remarks>
+        /// In the five-star modes MaxRating is read in stars (issue #107): an admin who picks
+        /// "5 Stars" and sets the maximum to 5 means five stars, and comparing that 5 against the
+        /// stored 0-10 value rejected everything past two and a half stars. Anything above 5 there
+        /// (the default 10, saved before the modes existed) is the full five stars.
+        /// </remarks>
+        private static double MaxAllowedRating(global::Jellyfin.Plugin.Ratings.Configuration.PluginConfiguration? config)
+        {
+            var max = config?.MaxRating ?? 10;
+            if (IsFiveStarMode(config))
+            {
+                return Math.Min(Math.Max(max, 1), 5) * 2;
+            }
+
+            return max;
+        }
+
+        /// <summary>
+        /// Whether ratings are shown as five stars, each worth two stored points.
+        /// </summary>
+        private static bool IsFiveStarMode(global::Jellyfin.Plugin.Ratings.Configuration.PluginConfiguration? config)
+        {
+            var mode = config?.StarDisplayMode;
+            return string.Equals(mode, "5-stars", StringComparison.Ordinal)
+                || string.Equals(mode, "5-stars-half", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// The 400 message for an out-of-range rating, in the scale the user sees.
+        /// </summary>
+        private static string RatingRangeMessage(global::Jellyfin.Plugin.Ratings.Configuration.PluginConfiguration? config)
+        {
+            var min = MinAllowedRating(config);
+            var max = MaxAllowedRating(config);
+            if (!IsFiveStarMode(config))
+            {
+                return $"Rating must be between {min} and {max}";
+            }
+
+            var maxStars = (max / 2).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+            if (min <= 0.1)
+            {
+                return $"Rating can be at most {maxStars} stars";
+            }
+
+            var minStars = (min / 2).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+            return $"Rating must be between {minStars} and {maxStars} stars";
         }
 
         /// <summary>
@@ -300,9 +358,9 @@ namespace Jellyfin.Plugin.Ratings.Api
                 }
 
                 // Validate rating range
-                if (rating < MinAllowedRating(config) || rating > (config?.MaxRating ?? 10))
+                if (rating < MinAllowedRating(config) || rating > MaxAllowedRating(config))
                 {
-                    return BadRequest($"Rating must be between {MinAllowedRating(config)} and {config?.MaxRating ?? 10}");
+                    return BadRequest(RatingRangeMessage(config));
                 }
 
                 // Extract provider IDs for fallback lookup (handles replaced media files)
@@ -1195,9 +1253,9 @@ namespace Jellyfin.Plugin.Ratings.Api
                     return BadRequest("tmdbId is required");
                 }
 
-                if (request.Rating < MinAllowedRating(config) || request.Rating > (config?.MaxRating ?? 10))
+                if (request.Rating < MinAllowedRating(config) || request.Rating > MaxAllowedRating(config))
                 {
-                    return BadRequest($"Rating must be between {MinAllowedRating(config)} and {config?.MaxRating ?? 10}");
+                    return BadRequest(RatingRangeMessage(config));
                 }
 
                 var mediaType = string.Equals(request.MediaType, "Series", StringComparison.OrdinalIgnoreCase)
@@ -2656,6 +2714,77 @@ namespace Jellyfin.Plugin.Ratings.Api
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error building latest announced media");
+                return StatusCode(500, "Internal server error");
+            }
+        }
+
+        /// <summary>
+        /// Returns when the plugin first saw each item's file.
+        /// </summary>
+        /// <remarks>
+        /// Latest Media sorts by Jellyfin's DateCreated. A library scan can hand media that has
+        /// been there for weeks a fresh DateCreated - a re-created item, a file whose timestamps
+        /// were touched - and it then topped the list again after every scan (issue #106). The
+        /// plugin remembers each file by path the first time it sees it, so the client takes the
+        /// earlier of the two dates. Ids the plugin has no record of are simply left out.
+        /// </remarks>
+        /// <param name="request">The item ids.</param>
+        /// <returns>Map of item id to first-seen time (UTC).</returns>
+        [HttpPost("FirstSeen")]
+        [Authorize]
+        public async Task<ActionResult<object>> GetFirstSeen([FromBody] FirstSeenRequest? request)
+        {
+            try
+            {
+                var userId = await GetAuthenticatedUserIdAsync().ConfigureAwait(false);
+                if (userId == Guid.Empty)
+                {
+                    return Unauthorized("User not authenticated");
+                }
+
+                var ids = (request?.Ids ?? new List<Guid>())
+                    .Where(id => id != Guid.Empty)
+                    .Distinct()
+                    .Take(300)
+                    .ToArray();
+                if (ids.Length == 0)
+                {
+                    return Ok(new Dictionary<string, DateTime>());
+                }
+
+                // Scoped to the caller, like Latest Media itself.
+                var items = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
+                {
+                    ItemIds = ids,
+                    User = _userManager.GetUserById(userId),
+                });
+
+                var keyById = new Dictionary<Guid, string>();
+                foreach (var item in items)
+                {
+                    if (item is MediaBrowser.Controller.Entities.Movies.Movie
+                        || item is MediaBrowser.Controller.Entities.TV.Series
+                        || item is MediaBrowser.Controller.Entities.TV.Episode)
+                    {
+                        keyById[item.Id] = NotificationService.GetContentKey(item);
+                    }
+                }
+
+                var seen = _repository.GetSeenMediaTimes(keyById.Values);
+                var result = new Dictionary<string, DateTime>();
+                foreach (var kv in keyById)
+                {
+                    if (seen.TryGetValue(kv.Value, out var at))
+                    {
+                        result[kv.Key.ToString("N")] = DateTime.SpecifyKind(at, DateTimeKind.Utc);
+                    }
+                }
+
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error reading first-seen times");
                 return StatusCode(500, "Internal server error");
             }
         }
@@ -7285,6 +7414,17 @@ namespace Jellyfin.Plugin.Ratings.Api
         /// <returns>True when it is one of the four known states.</returns>
         private static bool IsValidSupportStatus(string? status)
             => status == "open" || status == "reviewing" || status == "solved" || status == "rejected";
+    }
+
+    /// <summary>
+    /// Request body for the FirstSeen lookup (issue #106).
+    /// </summary>
+    public sealed class FirstSeenRequest
+    {
+        /// <summary>
+        /// Gets the item ids to look up.
+        /// </summary>
+        public List<Guid> Ids { get; init; } = new List<Guid>();
     }
 
     /// <summary>

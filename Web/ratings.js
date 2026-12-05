@@ -8951,6 +8951,55 @@
         },
 
         /**
+         * How many stored points one displayed unit is worth: 2 in the five-star modes, else 1.
+         *
+         * Ratings are always stored on 0-10. The five-star modes used to show those raw numbers
+         * ("4.9/10" next to five stars) and let a tap land on any tenth, so an admin who chose
+         * five stars with a maximum of 5 got half a star = 1 and an error past 2.5 stars
+         * (issue #107). Everything the user reads or picks is now in stars in those modes.
+         * @returns {number} Points per displayed unit.
+         */
+        ratingScaleDivisor: function () {
+            const mode = this.starDisplayMode || '10-stars';
+            return (mode === '5-stars' || mode === '5-stars-half') ? 2 : 1;
+        },
+
+        /**
+         * Top of the scale the user sees: 5 in the five-star modes, else 10.
+         * @returns {number} Scale maximum.
+         */
+        ratingScaleMax: function () {
+            return 10 / this.ratingScaleDivisor();
+        },
+
+        /**
+         * Formats a stored 0-10 rating in the scale the user sees (8 -> "4" in five-star modes).
+         * @param {number} value Stored rating.
+         * @returns {string} Display text.
+         */
+        formatScaled: function (value) {
+            return this.formatRating(Number(value) / this.ratingScaleDivisor());
+        },
+
+        /**
+         * A stored rating as "x/max" in the scale the user sees, e.g. "4/5" or "8/10".
+         * @param {number} value Stored rating.
+         * @returns {string} Display text.
+         */
+        ratingOutOf: function (value) {
+            return this.formatScaled(value) + '/' + this.ratingScaleMax();
+        },
+
+        /**
+         * Rewrites "/10" in an admin text format to "/5" when stars are shown out of five.
+         * @param {string} format Format string.
+         * @returns {string} Format for the current scale.
+         */
+        scaleFormat: function (format) {
+            return this.ratingScaleDivisor() === 2 ? String(format).replace(/\/\s*10\b/g, '/5') : format;
+        },
+
+        /**
          * Snaps a raw value to the rating step and clamps it into range.
          * @param {number} value Raw value.
          * @returns {number} Rating between the step and 10.
@@ -8996,6 +9045,16 @@
             // aiming at that star got 9.5 (issue #89). The rest of the row is stretched evenly to
             // make room, so every tenth below 10 is still reachable.
             const END_ZONE = 0.035;
+            // The five-star modes pick whole stars ("compact") or half stars, not tenths: each
+            // star is a button worth 2 points, or two halves worth 1 (issue #107). Measured
+            // straight across the row, so a press anywhere on a star gives that star.
+            const mode = this.starDisplayMode || '10-stars';
+            if (mode === '5-stars' || mode === '5-stars-half') {
+                const raw = ((clientX - left) / width) * 10;
+                const unit = mode === '5-stars' ? 2 : 1;
+                const n = Math.ceil(raw / unit - 1e-9) * unit;
+                return Math.min(10, Math.max(unit, n));
+            }
             return this.snapRating(((clientX - left) / (width * (1 - END_ZONE))) * 10);
         },
 
@@ -9344,7 +9403,7 @@
 
             const valueEl = this.queryInVisiblePage('#ratingsPluginValue');
             if (valueEl) {
-                valueEl.textContent = this.formatRating(rating);
+                valueEl.textContent = this.formatScaled(rating);
                 valueEl.classList.toggle('preview', !!preview);
             }
         },
@@ -9368,7 +9427,7 @@
 
             const valueEl = this.queryInVisiblePage('#ratingsPluginValue');
             if (valueEl) {
-                valueEl.textContent = this.formatRating(rating);
+                valueEl.textContent = this.formatScaled(rating);
                 valueEl.classList.add('preview');
             }
 
@@ -9391,7 +9450,7 @@
                     // Show the rating number inside the star currently being hovered.
                     if (index === starCount - 1) {
                         star.classList.add('current-rating');
-                        star.setAttribute('data-hover-num', rating);
+                        star.setAttribute('data-hover-num', this.formatScaled(rating));
                     } else {
                         star.classList.remove('current-rating');
                         star.removeAttribute('data-hover-num');
@@ -9476,8 +9535,8 @@
                     const cfg = self.starWidgetConfig || {};
                     const showStats = cfg.showRatingStats !== false;
                     const showYourRating = cfg.showYourRating !== false;
-                    const statsFormat = cfg.ratingStatsFormat || '{avg}/10 - {count} rating{s}';
-                    const yourRatingFormat = cfg.yourRatingFormat || 'Your rating: {rating}/10 (click stars to edit)';
+                    const statsFormat = self.scaleFormat(cfg.ratingStatsFormat || '{avg}/10 - {count} rating{s}');
+                    const yourRatingFormat = self.scaleFormat(cfg.yourRatingFormat || 'Your rating: {rating}/10 (click stars to edit)');
 
                     if (statsElement) {
                         statsElement.textContent = '';
@@ -9485,7 +9544,7 @@
                         if ((stats.totalRatings ?? stats.TotalRatings) > 0 && showStats) {
                             // Build stats text from format - values are numeric from API
                             let statsText = statsFormat
-                                .replace('{avg}', Number((stats.averageRating ?? stats.AverageRating)).toFixed(1))
+                                .replace('{avg}', (Number((stats.averageRating ?? stats.AverageRating)) / self.ratingScaleDivisor()).toFixed(1))
                                 .replace('{count}', Number((stats.totalRatings ?? stats.TotalRatings)))
                                 .replace('{s}', (stats.totalRatings ?? stats.TotalRatings) !== 1 ? 's' : '');
 
@@ -9506,7 +9565,7 @@
                         }
 
                         if ((stats.userRating ?? stats.UserRating) && showYourRating) {
-                            let yourText = yourRatingFormat.replace('{rating}', Number((stats.userRating ?? stats.UserRating)));
+                            let yourText = yourRatingFormat.replace('{rating}', self.formatScaled((stats.userRating ?? stats.UserRating)));
                             var yourDiv = document.createElement('div');
                             yourDiv.className = 'ratings-plugin-your-rating';
                             yourDiv.textContent = yourText;
@@ -9535,7 +9594,7 @@
 
             const valueEl = this.queryInVisiblePage('#ratingsPluginValue');
             if (valueEl) {
-                valueEl.textContent = rating > 0 ? this.formatRating(rating) : '';
+                valueEl.textContent = rating > 0 ? this.formatScaled(rating) : '';
                 valueEl.classList.remove('preview');
             }
 
@@ -9634,7 +9693,7 @@
 
                     {
                         RatingsPlugin.withToast( function(toast) {
-                            toast('Rated ' + rating + '/10');
+                            toast('Rated ' + self.ratingOutOf(rating));
                         });
                     }
                 })
@@ -9726,7 +9785,7 @@
                             html += `
                                 <li class="ratings-plugin-popup-item">
                                     <span class="ratings-plugin-popup-username">${this.escapeHtml((rating.username ?? rating.Username))}</span>
-                                    <span class="ratings-plugin-popup-rating">${rating.Rating}/10</span>
+                                    <span class="ratings-plugin-popup-rating">${this.ratingOutOf(rating.Rating)}</span>
                                 </li>
                             `;
                         });
@@ -9931,8 +9990,11 @@
 
             // Generate stars HTML
             let starsHtml = '';
-            for (let i = 1; i <= 10; i++) {
-                starsHtml += `<span class="ratings-modal-star${i <= selectedRating ? ' filled' : ''}" data-rating="${i}">★</span>`;
+            // Five big stars in the five-star modes, so the window matches the row it came from.
+            const modalStarCount = this.ratingScaleMax();
+            const pointsPerModalStar = 10 / modalStarCount;
+            for (let i = 1; i <= modalStarCount; i++) {
+                starsHtml += `<span class="ratings-modal-star${i * pointsPerModalStar <= selectedRating ? ' filled' : ''}" data-rating="${i * pointsPerModalStar}">★</span>`;
             }
 
             overlay.innerHTML = `
@@ -9942,7 +10004,7 @@
                         <button class="ratings-modal-close">&times;</button>
                     </div>
                     <div class="ratings-modal-stars">${starsHtml}</div>
-                    <div class="ratings-modal-rating-display">${selectedRating > 0 ? this.formatRating(selectedRating) + '/10' : RatingsPlugin.t('selectARating')}</div>
+                    <div class="ratings-modal-rating-display">${selectedRating > 0 ? this.ratingOutOf(selectedRating) : RatingsPlugin.t('selectARating')}</div>
                     <div class="ratings-modal-review-label"${reviewsOn ? '' : ' style="display:none"'}>${RatingsPlugin.t('writeAReviewOptional')}</div>
                     <textarea class="ratings-modal-review" placeholder="${RatingsPlugin.t('shareYourThoughtsAboutThisTitle')}"${reviewsOn ? '' : ' style="display:none"'}></textarea>
                     <div class="ratings-modal-buttons">
@@ -9995,7 +10057,7 @@
 
             const setRating = (value, preview) => {
                 self.fillModalStars(starsRow, value, preview);
-                ratingDisplay.textContent = self.formatRating(value) + '/10';
+                ratingDisplay.textContent = self.ratingOutOf(value);
                 if (!preview) {
                     selectedRating = value;
                     submitBtn.disabled = false;
@@ -10016,7 +10078,7 @@
                 }
                 self.fillModalStars(starsRow, selectedRating, false);
                 ratingDisplay.textContent = selectedRating > 0
-                    ? self.formatRating(selectedRating) + '/10'
+                    ? self.ratingOutOf(selectedRating)
                     : RatingsPlugin.t('selectARating');
             });
 
@@ -10099,7 +10161,7 @@
 
                 {
                     RatingsPlugin.withToast( function(toast) {
-                        toast('Rated ' + rating + '/10' + (review ? ' with review' : ''));
+                        toast('Rated ' + self.ratingOutOf(rating) + (review ? ' with review' : ''));
                     });
                 }
             })
@@ -10205,7 +10267,7 @@
 
                     var ratingSpan = document.createElement('span');
                     ratingSpan.className = 'ratings-list-rating';
-                    ratingSpan.textContent = Number(rating.Rating) + '/10';
+                    ratingSpan.textContent = RatingsPlugin.ratingOutOf(rating.Rating);
                     itemDiv.appendChild(ratingSpan);
 
                     var reviewSpan = document.createElement('span');
@@ -10286,7 +10348,7 @@
                     </div>
                     <div class="review-mini-header">
                         <span class="review-mini-username">${self.escapeHtml((ratingData.username ?? ratingData.Username))}</span>
-                        <span class="review-mini-rating">${ratingData.Rating}/10</span>
+                        <span class="review-mini-rating">${RatingsPlugin.ratingOutOf(ratingData.Rating)}</span>
                     </div>
                     <div class="review-mini-text">${self.escapeHtml((ratingData.reviewText ?? ratingData.ReviewText) || '')}</div>
                     <div class="review-mini-actions">
@@ -10605,7 +10667,7 @@
                 starSpan.textContent = '★';
                 ratingDiv.appendChild(starSpan);
                 var ratingVal = document.createElement('span');
-                ratingVal.textContent = Number(review.Rating) + '/10';
+                ratingVal.textContent = RatingsPlugin.ratingOutOf(review.Rating);
                 ratingDiv.appendChild(ratingVal);
                 header.appendChild(ratingDiv);
 
@@ -13561,6 +13623,8 @@
                     headers: { 'Authorization': authHeader }
                 }).then(r => r.json()).catch(() => [])
             ])
+            .then(([mediaData, deletions]) => self.applyFirstSeenDates((mediaData && mediaData.Items) || [], authHeader)
+                .then(() => [mediaData, deletions]))
             .then(([mediaData, deletions]) => {
                 // Count new media items
                 const items = mediaData.Items || [];
@@ -13616,6 +13680,51 @@
             .catch(err => {
                 console.error('Failed to update latest media badge:', err);
             });
+        },
+
+        /**
+         * Replaces each item's DateCreated with when the plugin first saw its file, when that is
+         * earlier (issue #106).
+         *
+         * Latest Media and its badge sort by Jellyfin's DateCreated, but a library scan can give
+         * media that has been there for weeks a fresh one - the item is re-created, or the file's
+         * timestamps were touched - and it then showed up as new again after every scan. The
+         * server remembers each file by path from the first time it saw it. Anything it has no
+         * record of keeps Jellyfin's date, and a failed lookup changes nothing.
+         *
+         * @param {Array} items Items with Id and DateCreated; corrected in place.
+         * @param {string} authHeader Authorization header value.
+         * @returns {Promise} Resolves once the dates are corrected.
+         */
+        applyFirstSeenDates: function (items, authHeader) {
+            const list = (items || []).filter(i => i && i.Id && i.DateCreated);
+            if (!list.length || !window.ApiClient) {
+                return Promise.resolve();
+            }
+            return fetch(`${ApiClient.serverAddress()}/Ratings/FirstSeen`, {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Authorization': authHeader, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ Ids: list.map(i => i.Id) })
+            })
+                .then(r => r.ok ? r.json() : {})
+                .then(map => {
+                    if (!map) {
+                        return;
+                    }
+                    list.forEach(i => {
+                        const seen = map[String(i.Id).replace(/-/g, '').toLowerCase()];
+                        if (!seen) {
+                            return;
+                        }
+                        const seenAt = new Date(seen);
+                        const created = new Date(i.DateCreated);
+                        if (!isNaN(seenAt.getTime()) && !isNaN(created.getTime()) && seenAt < created) {
+                            i.DateCreated = seen;
+                        }
+                    });
+                })
+                .catch(() => {});
         },
 
         /**
@@ -13700,6 +13809,9 @@
                     headers: { 'Authorization': authHeader }
                 }).then(r => r.ok ? r.json() : { items: [] }).catch(() => ({ items: [] }))
             ])
+            .then(([mediaData, episodeData, announcedData]) => self.applyFirstSeenDates(
+                ((mediaData && mediaData.Items) || []).concat((episodeData && episodeData.Items) || []), authHeader)
+                .then(() => [mediaData, episodeData, announcedData]))
             .then(([mediaData, episodeData, announcedData]) => {
                 // Helper function to format time ago
                 const formatTimeAgo = (dateString) => {
