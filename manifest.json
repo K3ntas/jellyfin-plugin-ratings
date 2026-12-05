@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/K3ntas/jellyfin-plugin-ratings/main/images/logo.png",
     "versions": [
       {
+        "version": "2.0.424.0",
+        "changelog": "Five-star modes rate in whole or half stars and show ratings out of 5; the minimum and maximum rating settings are in stars there and convert when the mode is switched (#107). The stars no longer slide sideways when the pointer enters them, so the star you aim at is the one you get. Latest Media no longer shows media that has been in the library for days as new after a library scan (#106).",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/K3ntas/jellyfin-plugin-ratings/releases/download/v2.0.424.0/Jellyfin.Plugin.Ratings_2.0.424.0.zip",
+        "checksum": "729cf18006502201085fa3c63c51e0a7",
+        "timestamp": "2026-12-05T20:40:00Z"
+      },
+      {
         "version": "2.0.423.0",
         "changelog": "Five-star modes rate in whole or half stars and show ratings out of 5; the minimum and maximum rating settings are in stars there (#107). Latest Media no longer shows media that has been in the library for days as new after a library scan (#106).",
         "targetAbi": "10.11.0.0",

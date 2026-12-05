@@ -234,10 +234,17 @@
     opacity: 0;
     transition: width 0.14s ease, margin 0.14s ease, padding 0.14s ease,
                 border-width 0.14s ease, opacity 0.12s ease;
-    /* Optical, not geometric: the star glyph's ink sits low inside its line box while digits sit
-       high, so centring the two boxes still reads as the number floating above the stars. */
-    position: relative;
-    top: 0.08em;
+    /* Taken out of the row's layout and hung off its right end (issue #107). In flow, the chip
+       growing from nothing on hover widened the row, and the row is centred in the widget, so
+       every star slid left by about half the chip - close to a whole star - the moment the pointer
+       came in. Aiming at star 4 then picked star 5. Positioned, the stars never move.
+       The 0.08em is optical, not geometric: the star glyph's ink sits low inside its line box
+       while digits sit high, so centring the two boxes still reads as the number floating above
+       the stars. */
+    position: absolute;
+    left: 100%;
+    top: calc(50% + 0.08em);
+    transform: translateY(-50%);
 }
 
 /* Fixed width once shown - wide enough for "10" - so sweeping from 7 to 10 does not resize the

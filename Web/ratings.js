@@ -9123,27 +9123,18 @@
                         });
                     }
 
-                    // For half-star mode, detect which half is being hovered
-                    star.addEventListener('mousemove', (e) => {
-                        const starIndex = parseInt(star.getAttribute('data-star-index'));
-                        const rect = star.getBoundingClientRect();
-                        const isLeftHalf = (e.clientX - rect.left) < (rect.width / 2);
-                        const rating = isLeftHalf ? (starIndex * 2 - 1) : (starIndex * 2);
-                        self.highlightStars(rating);
-                    });
-
-                    // Hover on left/right halves for visual feedback
+                    // Which half is hovered is read off the whole row, the same way the click is
+                    // (ratingFromPointer). Splitting each star's own box in two disagreed with the
+                    // click near the middle of a star, so the preview could say 3.5 and the click
+                    // save 4 (issue #107). These run after the row's pointermove, so they decide
+                    // what is shown.
+                    const previewHalf = (e) => self.highlightStars(self.ratingFromPointer(starsContainer, e.clientX));
+                    star.addEventListener('mousemove', previewHalf);
                     if (leftHalf) {
-                        leftHalf.addEventListener('mouseenter', () => {
-                            const rating = parseFloat(leftHalf.getAttribute('data-rating'));
-                            self.highlightStars(rating);
-                        });
+                        leftHalf.addEventListener('mouseenter', previewHalf);
                     }
                     if (rightHalf) {
-                        rightHalf.addEventListener('mouseenter', () => {
-                            const rating = parseFloat(rightHalf.getAttribute('data-rating'));
-                            self.highlightStars(rating);
-                        });
+                        rightHalf.addEventListener('mouseenter', previewHalf);
                     }
                 } else {
                     // Standard click (10-stars or 5-stars mode)
@@ -9335,7 +9326,12 @@
                     // The click that follows a touch tap already committed on pointerup.
                     return;
                 }
-                self.handleStarClick(itemId, self.ratingFromPointer(container, e.clientX));
+                // A click's coordinates are whole pixels while the pointer events that drew the
+                // preview carry fractions, so on a boundary the two could land a step apart (the
+                // preview said 3.5, the click saved 4). The press position is the same spot with
+                // full precision.
+                const x = Math.abs(startX - e.clientX) <= 1 ? startX : e.clientX;
+                self.handleStarClick(itemId, self.ratingFromPointer(container, x));
             }, true);
         },
 

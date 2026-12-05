@@ -123,8 +123,9 @@
                                     <option value="5-stars-half">5 Stars with Half-Star (Plex-like)</option>
                                 </select>
                                 <div class="fieldDescription">
-                                    Choose how rating stars are displayed. 10 Stars shows all 10 clickable stars.
-                                    5 Stars shows 5 larger stars (each = 2 points). Half-Star allows clicking left/right half for odd/even values.
+                                    Choose how rating stars are displayed. 10 Stars shows all 10 clickable stars and allows decimals.
+                                    5 Stars rates in whole stars (1-5); Half-Star also allows half stars. In both 5-star modes ratings
+                                    are shown out of 5 and the minimum/maximum above are in stars.
                                 </div>
                             </div>
 
@@ -2393,16 +2394,23 @@
                 return mode === '5-stars' || mode === '5-stars-half';
             }
 
-            function syncRatingRangeToMode() {
+            var lastRangeFiveStar = null;
+            function syncRatingRangeToMode(convert) {
                 var five = isFiveStarMode();
                 var top = five ? 5 : 10;
+                // Switching the mode on the page converts the numbers, so "max 5 stars" becomes
+                // "max 10" rather than silently capping ten-star ratings at 5 (and back).
+                var factor = (convert && lastRangeFiveStar !== null && lastRangeFiveStar !== five) ? (five ? 0.5 : 2) : 1;
                 ['txtMinRating', 'txtMaxRating'].forEach(function (id) {
                     var el = document.getElementById(id);
                     if (!el) return;
                     el.max = top;
                     var v = parseInt(el.value, 10);
-                    if (!isNaN(v) && v > top) el.value = top;
+                    if (isNaN(v)) return;
+                    if (factor !== 1) v = id === 'txtMinRating' && v <= 1 ? 1 : Math.round(v * factor);
+                    el.value = Math.max(1, Math.min(top, v));
                 });
+                lastRangeFiveStar = five;
                 var minDesc = document.getElementById('descMinRating');
                 var maxDesc = document.getElementById('descMaxRating');
                 if (minDesc) {
@@ -2551,7 +2559,7 @@
                 var modeSelect = document.getElementById('selectStarDisplayMode');
                 if (modeSelect) {
                     modeSelect.addEventListener('change', function () {
-                        syncRatingRangeToMode();
+                        syncRatingRangeToMode(true);
                         updateStarWidgetPreview();
                     });
                 }
