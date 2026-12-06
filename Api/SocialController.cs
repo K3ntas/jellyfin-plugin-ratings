@@ -167,6 +167,64 @@ namespace Jellyfin.Plugin.Ratings.Api
         }
 
         /// <summary>
+        /// Lists which users have a Jellyfin profile picture, with a tag that changes when it does.
+        /// </summary>
+        /// <remarks>
+        /// Profiles, friend lists and user lists used to show only the first letter of a name. The
+        /// picture each user sets in Jellyfin (Settings, Profile) can be shown instead, but asking
+        /// for it blindly costs a 404 for everyone who never set one - the reason the chat user
+        /// picker stopped trying. One call tells the client which pictures exist. The pictures
+        /// themselves are served by Jellyfin (/UserImage), which already hands them out without
+        /// sign-in for its login screen, so this list reveals nothing new.
+        /// </remarks>
+        /// <returns>Map of user id (no dashes) to image tag.</returns>
+        [HttpGet("Avatars")]
+        [Authorize]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        public ActionResult<object> GetAvatars()
+        {
+            if (GetCurrentUserId() == null)
+            {
+                return Unauthorized();
+            }
+
+            var result = new Dictionary<string, string>();
+            foreach (var user in JellyfinCompat.GetAllUsers(_userManager))
+            {
+                try
+                {
+                    var tag = AvatarTag(user);
+                    if (tag != null)
+                    {
+                        result[user.Id.ToString("N")] = tag;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // A server build without the property: everyone keeps their letter.
+                    _logger.LogDebug(ex, "[Social] Could not read the profile picture of {UserId}", user.Id);
+                    break;
+                }
+            }
+
+            return Ok(result);
+        }
+
+        // Kept apart so a server whose User entity has no ProfileImage fails here, inside the
+        // caller's try, rather than when GetAvatars itself is compiled.
+        private static string? AvatarTag(Jellyfin.Database.Implementations.Entities.User user)
+        {
+            var image = user.ProfileImage;
+            if (image == null || string.IsNullOrEmpty(image.Path))
+            {
+                return null;
+            }
+
+            return image.LastModified.Ticks.ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
         /// Lists everyone on the server, so profiles can be browsed without knowing a name to
         /// search for.
         /// </summary>
