@@ -188,6 +188,10 @@
                 writeAComment: 'Write a comment...', writeAReviewOptional: 'Write a review (optional):',
                 addAFilm: 'Add a film', addFilmPlaceholder: 'Search title or IMDb id…', avgLabel: 'Avg', back: 'Back',
                 backToProfile: 'Back to profile', filmsLabel: 'Films', hoursLabel: 'Hours',
+                statsFilmsHint: 'Movies marked as watched in Jellyfin, plus movies rated here',
+                statsShowsHint: 'Series with at least one episode marked as watched, plus series rated here',
+                statsHoursHint: 'Full running time of everything counted above (from the watched mark, not playback time)',
+                statsAvgHint: 'Average of your ratings',
                 memberSince: 'Member since', notOnServer: 'Not on server', recentActivity: 'Recent Activity',
                 recentReviews: 'Recent Reviews', sectionFavoriteFilms: 'Favorite Films', settings: 'Settings',
                 showsLabel: 'Shows', similarTaste: 'Similar Taste', statsTitle: 'Stats', taste: 'Taste',
@@ -1483,7 +1487,7 @@
                 var initial = (user.username || '?')[0].toUpperCase();
                 html += '<div class="social-friend-item" style="justify-content:space-between;">' +
                     '<div style="display:flex;align-items:center;gap:10px;">' +
-                    '<div class="social-friend-avatar" style="background:#666;">' + initial + '</div>' +
+                    '<div class="social-friend-avatar" style="background:#666;"' + self.userAvatarAttr(user.userId) + '>' + self.userAvatarImg(user.userId) + initial + '</div>' +
                     '<div class="social-friend-info">' +
                     '<div class="social-friend-name">' + self.escapeHtml(user.username) + '</div>' +
                     '<div class="social-friend-status" style="color:#888;">' + self.t('blocked') + '</div>' +
@@ -1827,7 +1831,7 @@
                 }
 
                 html += '<div class="social-friend-item" data-userid="' + self.escapeHtml(friend.userId) + '">' +
-                    '<div class="social-friend-avatar" onclick="RatingsPlugin.navigateToProfile(\'' + safeFriendId + '\')" style="cursor:pointer">' + initial + '<span class="social-status-dot ' + statusClass + '"></span></div>' +
+                    '<div class="social-friend-avatar" onclick="RatingsPlugin.navigateToProfile(\'' + safeFriendId + '\')" style="cursor:pointer"' + self.userAvatarAttr(friend.userId) + '>' + self.userAvatarImg(friend.userId) + initial + '<span class="social-status-dot ' + statusClass + '"></span></div>' +
                     '<div class="social-friend-info">' +
                     '<div class="social-friend-name clickable" onclick="RatingsPlugin.navigateToProfile(\'' + safeFriendId + '\')">' + self.escapeHtml(friend.username) + '</div>' +
                     '<div class="social-friend-status">' + statusText + '</div>' +
@@ -1864,9 +1868,10 @@
                     var username = req.FromUsername || req.fromUsername || '?';
                     var id = req.Id || req.id;
                     var initial = username[0].toUpperCase();
+                    var fromId = req.FromUserId || req.fromUserId;
                     html += '<div class="social-request-item" data-requestid="' + id + '">' +
                         '<div class="social-request-info">' +
-                        '<div class="social-friend-avatar">' + initial + '</div>' +
+                        '<div class="social-friend-avatar"' + self.userAvatarAttr(fromId) + '>' + self.userAvatarImg(fromId) + initial + '</div>' +
                         '<div class="social-friend-info">' +
                         '<div class="social-friend-name">' + self.escapeHtml(username) + '</div>' +
                         '<div class="social-friend-status">' + self.t('wantsToBeFriends') + '</div>' +
@@ -1887,9 +1892,10 @@
                     var id = req.Id || req.id;
                     var safeId = self.escapeJs(id);
                     var initial = username[0].toUpperCase();
+                    var toId = req.ToUserId || req.toUserId;
                     html += '<div class="social-request-item" data-requestid="' + self.escapeHtml(id) + '">' +
                         '<div class="social-request-info">' +
-                        '<div class="social-friend-avatar">' + initial + '</div>' +
+                        '<div class="social-friend-avatar"' + self.userAvatarAttr(toId) + '>' + self.userAvatarImg(toId) + initial + '</div>' +
                         '<div class="social-friend-info">' +
                         '<div class="social-friend-name">' + self.escapeHtml(username) + '</div>' +
                         '<div class="social-friend-status">' + self.t('requestPending') + '</div>' +
@@ -2282,7 +2288,7 @@
                     value.textContent = stats.ratingsCount;
                 } else if (labelText.includes('avg') && stats.averageRating !== undefined) {
                     value.textContent = '';
-                    value.appendChild(document.createTextNode(String(stats.averageRating)));
+                    value.appendChild(document.createTextNode(RatingsPlugin.formatAverage(stats.averageRating)));
                     var starSpan = document.createElement('span');
                     starSpan.className = 'social-stat-star';
                     starSpan.textContent = '★';
@@ -2879,7 +2885,7 @@
 
                 html += '<div class="social-friend-item" onclick="RatingsPlugin.navigateToProfile(\'' + safeUserId + '\')" style="justify-content:space-between;cursor:pointer;">' +
                     '<div style="display:flex;align-items:center;">' +
-                    '<div class="social-friend-avatar">' + initial + '</div>' +
+                    '<div class="social-friend-avatar"' + self.userAvatarAttr(user.userId) + '>' + self.userAvatarImg(user.userId) + initial + '</div>' +
                     '<div class="social-friend-name">' + self.escapeHtml(user.username) + '</div>' +
                     '</div>' +
                     '<div>' + buttonHtml + '</div>' +
@@ -3030,6 +3036,114 @@
             return /^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$/.test(v)
                 ? v
                 : null;
+        },
+
+        /**
+         * Which users have a Jellyfin profile picture: id (no dashes, lower case) -> image tag.
+         * null until the first answer arrives.
+         */
+        _userAvatarTags: null,
+        _userAvatarLoad: null,
+        _userAvatarLoadedAt: 0,
+
+        /**
+         * Fetches the profile-picture list (at most once every five minutes) and then fills in
+         * any avatar already on screen that was drawn before the list arrived.
+         * @returns {Promise} Resolves when the list is known.
+         */
+        loadUserAvatars: function () {
+            var self = this;
+            if (self._userAvatarLoad && Date.now() - self._userAvatarLoadedAt < 5 * 60 * 1000) {
+                return self._userAvatarLoad;
+            }
+            if (!window.ApiClient) {
+                return Promise.resolve();
+            }
+            self._userAvatarLoadedAt = Date.now();
+            if (!self._userAvatarErrorBound) {
+                self._userAvatarErrorBound = true;
+                // A picture that will not load (removed since the list was fetched) leaves the letter.
+                document.addEventListener('error', function (e) {
+                    var t = e.target;
+                    if (t && t.classList && t.classList.contains('rp-user-avatar-img')) {
+                        t.remove();
+                    }
+                }, true);
+            }
+            self._userAvatarLoad = fetch(ApiClient.serverAddress() + '/Social/Avatars', {
+                method: 'GET',
+                credentials: 'include',
+                headers: { 'Authorization': self.authHeader() }
+            })
+                .then(function (r) { return r.ok ? r.json() : {}; })
+                .catch(function () { return {}; })
+                .then(function (map) {
+                    var tags = {};
+                    Object.keys(map || {}).forEach(function (k) {
+                        if (typeof map[k] === 'string' && /^[0-9a-f]+$/i.test(map[k])) {
+                            tags[k.replace(/-/g, '').toLowerCase()] = map[k];
+                        }
+                    });
+                    self._userAvatarTags = tags;
+                    self.applyUserAvatars(document);
+                });
+            return self._userAvatarLoad;
+        },
+
+        /**
+         * Markup for a user's profile picture, laid over the letter avatar it sits in; empty when
+         * the user has none (the letter then shows) or the list is not known yet (it is filled in
+         * by applyUserAvatars once it is). The containing avatar must carry
+         * userAvatarAttr(userId) so that late fill can find it.
+         * @param {string} userId User id.
+         * @returns {string} An img tag or ''.
+         */
+        userAvatarImg: function (userId) {
+            var id = this.asItemGuid(String(userId || ''));
+            if (!id) {
+                return '';
+            }
+            id = id.replace(/-/g, '').toLowerCase();
+            if (this._userAvatarTags === null) {
+                this.loadUserAvatars();
+                return '';
+            }
+            var tag = this._userAvatarTags[id];
+            if (!tag) {
+                return '';
+            }
+            return '<img class="rp-user-avatar-img" alt="" draggable="false" loading="lazy" src="' +
+                ApiClient.serverAddress() + '/UserImage?userId=' + id + '&tag=' + tag + '&height=160&quality=90">';
+        },
+
+        /**
+         * Attribute marking an element as a user's avatar, for applyUserAvatars.
+         * @param {string} userId User id.
+         * @returns {string} ' data-avatar-user="..."' or ''.
+         */
+        userAvatarAttr: function (userId) {
+            var id = this.asItemGuid(String(userId || ''));
+            return id ? ' data-avatar-user="' + id.replace(/-/g, '').toLowerCase() + '"' : '';
+        },
+
+        /**
+         * Puts profile pictures into avatars under root that were drawn without one.
+         * @param {ParentNode} root Where to look.
+         */
+        applyUserAvatars: function (root) {
+            var self = this;
+            if (!root || !root.querySelectorAll || self._userAvatarTags === null) {
+                return;
+            }
+            root.querySelectorAll('[data-avatar-user]').forEach(function (el) {
+                if (el.querySelector('.rp-user-avatar-img')) {
+                    return;
+                }
+                var html = self.userAvatarImg(el.getAttribute('data-avatar-user'));
+                if (html) {
+                    el.insertAdjacentHTML('afterbegin', html);
+                }
+            });
         },
 
         /**
@@ -4142,9 +4256,12 @@
             var inLib = data.inLib === true;
 
             var stars = '';
-            for (var i = 1; i <= 10; i++) {
-                stars += '<button type="button" class="lb-ext-star" data-value="' + i + '" title="' + i + '/10">' +
-                    (i <= chosen ? '★' : '☆') + '</button>';
+            // Whole stars in the scale the user rates in; data-value is the stored 0-10 value.
+            var step = self.ratingScaleDivisor();
+            for (var i = 1; i <= self.ratingScaleMax(); i++) {
+                var v = i * step;
+                stars += '<button type="button" class="lb-ext-star" data-value="' + v + '" title="' + self.ratingOutOf(v) + '">' +
+                    (v <= chosen ? '★' : '☆') + '</button>';
             }
 
             var modal = document.createElement('div');
@@ -4160,7 +4277,7 @@
                 (inLib ? '' : '<p class="lb-settings-hint">This title is not on the server. Your rating and review are kept, ' +
                     'and will attach themselves to the film automatically if it is added later.</p>') +
                 '<div class="lb-ext-stars" id="lbExtStars">' + stars + '</div>' +
-                '<div class="lb-ext-value" id="lbExtValue">' + (chosen ? chosen + ' / 10' : 'Select a rating') + '</div>' +
+                '<div class="lb-ext-value" id="lbExtValue">' + (chosen ? self.ratingOutOf(chosen) : 'Select a rating') + '</div>' +
                 (self.reviewsEnabled()
                     ? '<label class="lb-ext-review-label" for="lbExtReview">' + RatingsPlugin.t('review') + ' <span>(optional)</span></label>' +
                       '<textarea class="lb-ext-review" id="lbExtReview" rows="4" maxlength="4000" ' +
@@ -4196,14 +4313,14 @@
                 star.addEventListener('mouseenter', function () {
                     paint(value);
                     var label = document.getElementById('lbExtValue');
-                    if (label) { label.textContent = value + ' / 10'; }
+                    if (label) { label.textContent = self.ratingOutOf(value); }
                 });
 
                 star.addEventListener('click', function () {
                     self._ratingEditor.value = value;
                     paint(value);
                     var label = document.getElementById('lbExtValue');
-                    if (label) { label.textContent = value + ' / 10'; }
+                    if (label) { label.textContent = self.ratingOutOf(value); }
                 });
             });
 
@@ -4215,7 +4332,7 @@
                     var label = document.getElementById('lbExtValue');
                     if (label) {
                         label.textContent = self._ratingEditor.value
-                            ? self._ratingEditor.value + ' / 10'
+                            ? self.ratingOutOf(self._ratingEditor.value)
                             : 'Select a rating';
                     }
                 });
@@ -4275,7 +4392,7 @@
                 .then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.json().catch(function () { return {}; }); })
                 .then(function () {
                     self.closeExternalRatingModal();
-                    self.lbToast('Saved “' + (data.title || '') + '” ' + value + '/10 ✓');
+                    self.lbToast('Saved “' + (data.title || '') + '” ' + self.ratingOutOf(value) + ' ✓');
                     self._profileRatings = null;
                     self._profileRatingsUser = null;
                     self.reloadRatingsTab();
@@ -4454,7 +4571,7 @@
             .then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.json(); })
             .then(function () {
                 self.closeExternalRatingModal();
-                self.lbToast('Rated “' + (data.title || '') + '” ' + value + '/10 ✓');
+                self.lbToast('Rated “' + (data.title || '') + '” ' + self.ratingOutOf(value) + ' ✓');
             })
             .catch(function (err) {
                 console.error('[Ratings] External rating failed:', err);
@@ -5111,7 +5228,7 @@
             html += '<div class="lb-profile-header' + (headerMediaUrl ? ' has-media' : '') + '">' +
                 '<div class="lb-header-bg">' + headerBgInner + '</div>' +
                 '<div class="lb-header-content">' +
-                '<div class="lb-avatar">' + initial + '<span class="lb-status-dot ' + statusClass + '"></span></div>' +
+                '<div class="lb-avatar"' + self.userAvatarAttr(profile.userId) + '>' + self.userAvatarImg(profile.userId) + initial + '<span class="lb-status-dot ' + statusClass + '"></span></div>' +
                 '<div class="lb-user-info">' +
                 '<h1 class="lb-username">' + self.escapeHtml(username) + '</h1>' +
                 (bio ? '<p class="lb-bio">' + self.escapeHtml(bio) + '</p>' : '') +
@@ -6128,7 +6245,7 @@
 
                     html += '<div class="lb-user-card" data-username="' + self.escapeHtml(username.toLowerCase()) + '" ' +
                         'onclick="RatingsPlugin.showProfilePage(\'' + self.escapeJs(user.userId) + '\')">' +
-                        '<div class="lb-user-avatar' + (user.isOnline ? ' online' : '') + '">' + self.escapeHtml(initial) + '</div>' +
+                        '<div class="lb-user-avatar' + (user.isOnline ? ' online' : '') + '"' + self.userAvatarAttr(user.userId) + '>' + self.userAvatarImg(user.userId) + self.escapeHtml(initial) + '</div>' +
                         '<div class="lb-user-meta">' +
                         '<div class="lb-user-name">' + self.escapeHtml(username) + badges + '</div>' +
                         (user.bio ? '<div class="lb-user-bio">' + self.escapeHtml(user.bio) + '</div>' : '') +
@@ -6262,10 +6379,10 @@
             // Stats
             html += '<section class="lb-side-card lb-anim"><h4 class="lb-side-title">' + self.t('statsTitle') + '</h4>' +
                 '<div class="lb-side-stats">' +
-                '<div class="lb-side-stat"><span class="lb-ss-num">' + (stats.moviesWatched || 0) + '</span><span class="lb-ss-lbl">' + self.t('filmsLabel') + '</span></div>' +
-                '<div class="lb-side-stat"><span class="lb-ss-num">' + (stats.seriesWatched || 0) + '</span><span class="lb-ss-lbl">' + self.t('showsLabel') + '</span></div>' +
-                '<div class="lb-side-stat"><span class="lb-ss-num">' + (stats.totalWatchHours || 0) + '</span><span class="lb-ss-lbl">' + self.t('hoursLabel') + '</span></div>' +
-                '<div class="lb-side-stat"><span class="lb-ss-num">' + (stats.averageRating ? stats.averageRating.toFixed(1) : '0') + '</span><span class="lb-ss-lbl">' + self.t('avgLabel') + '</span></div>' +
+                '<div class="lb-side-stat" title="' + self.escapeHtml(self.t('statsFilmsHint')) + '"><span class="lb-ss-num">' + (stats.moviesWatched || 0) + '</span><span class="lb-ss-lbl">' + self.t('filmsLabel') + '</span></div>' +
+                '<div class="lb-side-stat" title="' + self.escapeHtml(self.t('statsShowsHint')) + '"><span class="lb-ss-num">' + (stats.seriesWatched || 0) + '</span><span class="lb-ss-lbl">' + self.t('showsLabel') + '</span></div>' +
+                '<div class="lb-side-stat" title="' + self.escapeHtml(self.t('statsHoursHint')) + '"><span class="lb-ss-num">' + (stats.totalWatchHours || 0) + '</span><span class="lb-ss-lbl">' + self.t('hoursLabel') + '</span></div>' +
+                '<div class="lb-side-stat" title="' + self.escapeHtml(self.t('statsAvgHint')) + '"><span class="lb-ss-num">' + (stats.averageRating ? self.formatAverage(stats.averageRating) : '0') + '</span><span class="lb-ss-lbl">' + self.t('avgLabel') + '</span></div>' +
                 '</div></section>';
 
             // Ratings histogram
@@ -6475,7 +6592,7 @@
                     html += '<div class="lb-match' + (w ? ' is-watching' : '') + '">' +
                         '<div class="lb-match-row" onclick="RatingsPlugin.showProfilePage(\'' + self.escapeJs(m.userId) + '\')">' +
                         '<div class="lb-match-avatar-wrap">' +
-                        '<div class="lb-match-avatar">' + self.escapeHtml(initial) + '</div>' +
+                        '<div class="lb-match-avatar"' + self.userAvatarAttr(m.userId) + '>' + self.userAvatarImg(m.userId) + self.escapeHtml(initial) + '</div>' +
                         '<span class="lb-presence-dot ' + presence + '" title="' + presenceLabel + '"></span>' +
                         '</div>' +
                         '<div class="lb-match-info">' +
@@ -6942,28 +7059,33 @@
                     return;
                 }
 
-                // Calculate distribution
+                // One bar per step the user can rate in: ten (1-10) with ten stars, ten half-star
+                // steps (0.5-5) with half stars, five (1-5) with whole stars (issue #107).
+                var mode = self.starDisplayMode || '10-stars';
+                var pointsPerBar = mode === '5-stars' ? 2 : 1;
+                var bars = 10 / pointsPerBar;
+                var divisor = self.ratingScaleDivisor();
                 var distribution = {};
-                for (var i = 1; i <= 10; i++) distribution[i] = 0;
+                for (var i = 1; i <= bars; i++) distribution[i] = 0;
                 ratings.forEach(function (r) {
                     var rating = r.rating || r.Rating;
                     if (rating > 0 && rating <= 10) {
-                        // Rounded to a whole star: the chart has ten bars, and a decimal rating
-                        // would otherwise invent a "7.5" bucket that no bar ever reads. Ratings
-                        // under 1 (down to 0.1) count in the first bar.
-                        distribution[Math.min(10, Math.max(1, Math.round(rating)))]++;
+                        // Rounded to the nearest bar: a decimal rating would otherwise invent a
+                        // bucket no bar reads. Ratings below the first step count in the first bar.
+                        distribution[Math.min(bars, Math.max(1, Math.round(rating / pointsPerBar)))]++;
                     }
                 });
 
                 var maxCount = Math.max(...Object.values(distribution), 1);
 
                 var html = '<div class="lb-dist-chart">';
-                for (var i = 1; i <= 10; i++) {
+                for (var i = 1; i <= bars; i++) {
                     var count = distribution[i] || 0;
                     var height = (count / maxCount * 100) || 0;
-                    html += '<div class="lb-dist-bar-wrap" title="' + i + ' stars: ' + count + ' ratings">' +
+                    var label = self.formatRating(i * pointsPerBar / divisor);
+                    html += '<div class="lb-dist-bar-wrap" title="' + label + (label === '1' ? ' star: ' : ' stars: ') + count + (count === 1 ? ' rating' : ' ratings') + '">' +
                         '<div class="lb-dist-bar" style="height: ' + height + '%"></div>' +
-                        '<span class="lb-dist-label">' + i + '</span>' +
+                        '<span class="lb-dist-label">' + label + '</span>' +
                         '</div>';
                 }
                 html += '</div>';
@@ -7392,7 +7514,7 @@
                 var username = user.username || user.userName || 'Unknown';
                 var initial = username[0].toUpperCase();
                 html += '<div class="lb-user-card" onclick="RatingsPlugin.showProfilePage(\'' + self.escapeJs(user.userId || user.id) + '\')">' +
-                    '<div class="lb-user-avatar">' + initial + '</div>' +
+                    '<div class="lb-user-avatar"' + self.userAvatarAttr(user.userId || user.id) + '>' + self.userAvatarImg(user.userId || user.id) + initial + '</div>' +
                     '<div class="lb-user-name">' + self.escapeHtml(username) + '</div>' +
                     '</div>';
             });
@@ -8979,6 +9101,18 @@
          */
         formatScaled: function (value) {
             return this.formatRating(Number(value) / this.ratingScaleDivisor());
+        },
+
+        /**
+         * An average (stored 0-10) to one decimal in the scale the user sees: 7.3 -> "3.7" in the
+         * five-star modes. Poster badges, profile stats and admin tables all read it, so an
+         * average never shows out of 10 next to five stars (issue #107).
+         * @param {number} value Stored average.
+         * @returns {string} Display text.
+         */
+        formatAverage: function (value) {
+            var n = Number(value) / this.ratingScaleDivisor();
+            return Number.isFinite(n) ? n.toFixed(1) : '0';
         },
 
         /**
@@ -11634,7 +11768,7 @@
             const self = this;
 
             // Build badge text - start with rating
-            let badgeText = '★ ' + (stats.averageRating ?? stats.AverageRating).toFixed(1);
+            let badgeText = '★ ' + self.formatAverage(stats.averageRating ?? stats.AverageRating);
 
             // Append leaving info if available - only in the "rating" style; the default "poster"
             // style draws its own strip on the image instead (see applyPosterLeavingStrips).
@@ -15033,7 +15167,7 @@
                         <span class="media-item-type ${self.escapeHtml(type).toLowerCase()}">${self.escapeHtml(type)}</span>
                     </td>
                     <td>${f('year') || '-'}</td>
-                    <td class="media-item-rating">${Number.isFinite(rating) && rating > 0 ? '★ ' + rating.toFixed(1) : '-'}</td>
+                    <td class="media-item-rating">${Number.isFinite(rating) && rating > 0 ? '★ ' + self.formatAverage(rating) : '-'}</td>
                     <td class="media-item-plays">${playCountDisplay}</td>
                     <td>${formatSize(f('fileSizeBytes'))}</td>
                     <td>
@@ -15142,7 +15276,7 @@
                             <span class="media-item-type ${self.escapeHtml(type).toLowerCase()}">${self.escapeHtml(type)}</span>
                         </td>
                         <td>${f('year') || '-'}</td>
-                        <td class="media-item-rating">${Number.isFinite(rating) && rating > 0 ? '★ ' + rating.toFixed(1) : '-'}</td>
+                        <td class="media-item-rating">${Number.isFinite(rating) && rating > 0 ? '★ ' + self.formatAverage(rating) : '-'}</td>
                         <td class="media-item-plays">${playCountDisplay}</td>
                         <td>${formatSize(f('fileSizeBytes'))}</td>
                         <td>
@@ -22438,7 +22572,7 @@
                     if (self.ratingsCache[itemId] !== null) {
                         const stats = self.ratingsCache[itemId];
                         card.classList.add('has-rating');
-                        card.setAttribute('data-rating', '★ ' + (stats.averageRating ?? stats.AverageRating).toFixed(1));
+                        card.setAttribute('data-rating', '★ ' + self.formatAverage(stats.averageRating ?? stats.AverageRating));
                     }
                     return;
                 }
@@ -22491,7 +22625,7 @@
                         if (cardsForItem) {
                             cardsForItem.forEach(card => {
                                 card.classList.add('has-rating');
-                                card.setAttribute('data-rating', '★ ' + (stats.averageRating ?? stats.AverageRating).toFixed(1));
+                                card.setAttribute('data-rating', '★ ' + self.formatAverage(stats.averageRating ?? stats.AverageRating));
                             });
                         }
                     } else {
@@ -24724,7 +24858,7 @@
             dropdown.innerHTML = this.modSearchUsers.map(function (user, index) {
                 const initial = (user.userName || 'U').charAt(0).toUpperCase();
                 return '<div class="chat-mod-search-item' + (index === self.modSearchIndex ? ' selected' : '') + '" data-user-id="' + self.escapeHtml(user.userId) + '" data-user-name="' + self.escapeHtml(user.userName) + '">'
-                    + '<div class="chat-mod-search-avatar">' + self.escapeHtml(initial) + '</div>'
+                    + '<div class="chat-mod-search-avatar"' + self.userAvatarAttr(user.userId) + '>' + self.userAvatarImg(user.userId) + self.escapeHtml(initial) + '</div>'
                     + '<span class="chat-mod-search-name">' + self.escapeHtml(user.userName) + '</span>'
                     + '</div>';
             }).join('');
@@ -24885,7 +25019,7 @@
             dropdown.innerHTML = this.userSearchUsers.map(function (user, index) {
                 const initial = (user.userName || 'U').charAt(0).toUpperCase();
                 return '<div class="chat-mod-user-search-item' + (index === self.userSearchIndex ? ' selected' : '') + '" data-user-id="' + self.escapeHtml(user.userId) + '" data-user-name="' + self.escapeHtml(user.userName) + '">'
-                    + '<div class="chat-mod-search-avatar">' + self.escapeHtml(initial) + '</div>'
+                    + '<div class="chat-mod-search-avatar"' + self.userAvatarAttr(user.userId) + '>' + self.userAvatarImg(user.userId) + self.escapeHtml(initial) + '</div>'
                     + '<span class="chat-mod-search-name">' + self.escapeHtml(user.userName) + '</span>'
                     + '</div>';
             }).join('');
@@ -27240,8 +27374,8 @@
                 const userName = user.name || user.Name || 'Unknown';
                 const odtherUserId = user.id || user.Id || '';
                 const initial = userName.charAt(0).toUpperCase();
-                // Use initials only - don't try to load avatar images (causes 404 spam)
-                const avatarHtml = '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#444;color:#fff;font-weight:bold;">' + this.escapeHtml(initial) + '</div>';
+                // Only users known to have a picture get one (no 404 per user); the rest keep the initial.
+                const avatarHtml = '<div style="position:relative;overflow:hidden;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#444;color:#fff;font-weight:bold;"' + this.userAvatarAttr(odtherUserId) + '>' + this.userAvatarImg(odtherUserId) + this.escapeHtml(initial) + '</div>';
                 return `
                     <div class="chat-user-autocomplete-item${index === this.dmAutocompleteIndex ? ' selected' : ''}" data-user-id="${this.escapeHtml(String(odtherUserId))}" data-user-name="${this.escapeHtml(userName)}" data-user-avatar="">
                         <div class="chat-user-autocomplete-avatar">${avatarHtml}</div>

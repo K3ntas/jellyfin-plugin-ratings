@@ -12190,3 +12190,24 @@ body:has(.videoPlayerContainer) #ratingsMenuToggle {
     border-bottom-left-radius: inherit;
     border-bottom-right-radius: inherit;
 }
+
+/* Jellyfin profile pictures laid over the letter avatars (shown only for users who set one). */
+[data-avatar-user] {
+    position: relative;
+}
+.rp-user-avatar-img {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: inherit;
+    object-fit: cover;
+    display: block;
+    z-index: 0;
+    pointer-events: none;
+}
