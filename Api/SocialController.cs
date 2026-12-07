@@ -796,6 +796,128 @@ namespace Jellyfin.Plugin.Ratings.Api
         }
 
         /// <summary>
+        /// Lists the titles behind a profile's Films or Shows count, or behind one genre of the
+        /// taste chart.
+        /// </summary>
+        /// <remarks>
+        /// The numbers on a profile could not be checked - there was no way to see which titles
+        /// made "34 shows" (issue #107). Films and shows are counted exactly as in the profile
+        /// stats: what is marked as watched (when the viewer may see watch history) plus what was
+        /// rated. A genre lists the watched titles that fed that slice. Titles in libraries the
+        /// viewer cannot open are left out and only counted, so the list never reveals them.
+        /// </remarks>
+        /// <param name="userId">Profile owner.</param>
+        /// <param name="kind">"films", "shows" or "genre".</param>
+        /// <param name="genre">The genre, when kind is "genre".</param>
+        /// <returns>The titles, sorted by name.</returns>
+        [HttpGet("Profile/{userId}/Titles")]
+        [Authorize]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        public ActionResult<object> GetProfileTitles([FromRoute] Guid userId, [FromQuery] string kind = "films", [FromQuery] string? genre = null)
+        {
+            var currentUserId = GetCurrentUserId();
+            if (currentUserId == null)
+            {
+                return Unauthorized();
+            }
+
+            var profile = _socialRepository.GetProfile(userId);
+            var visibilityError = CheckProfileVisibility(profile, userId, currentUserId.Value);
+            if (visibilityError != null)
+            {
+                return visibilityError;
+            }
+
+            kind = (kind ?? string.Empty).Trim().ToLowerInvariant();
+            if (kind != "films" && kind != "shows" && kind != "genre")
+            {
+                return BadRequest(new { error = "kind must be films, shows or genre" });
+            }
+
+            // Same rule as the stats endpoint.
+            var isOwnProfile = currentUserId.Value == userId;
+            var areFriends = !isOwnProfile && _socialRepository.AreFriends(currentUserId.Value, userId);
+            var canSeeWatchHistory = isOwnProfile ||
+                profile?.Privacy.ShowWatchedHistory == "Everyone" ||
+                (profile?.Privacy.ShowWatchedHistory == "Friends" && areFriends);
+
+            var watched = canSeeWatchHistory ? _genreAffinity.GetProfile(userId) : null;
+            var watchedIds = new HashSet<Guid>();
+            var ratingById = new Dictionary<Guid, double>();
+
+            if (kind == "genre")
+            {
+                // The taste chart itself is shown under the profile-visibility rule alone (see
+                // GetGenreBreakdown), so its titles are too.
+                watched ??= _genreAffinity.GetProfile(userId);
+                if (string.IsNullOrWhiteSpace(genre) || !watched.TitlesByGenre.TryGetValue(genre.Trim(), out var titles))
+                {
+                    return Ok(new { kind, genre, total = 0, hidden = 0, items = Array.Empty<object>() });
+                }
+
+                watchedIds.UnionWith(titles);
+            }
+            else
+            {
+                if (watched != null)
+                {
+                    watchedIds.UnionWith(kind == "films" ? watched.PlayedMovieIds : watched.PlayedSeriesIds);
+                }
+
+                foreach (var r in _ratingsRepository.GetUserRatings(userId))
+                {
+                    if (r.ItemId != Guid.Empty)
+                    {
+                        ratingById[r.ItemId] = r.Rating;
+                    }
+                }
+            }
+
+            var candidates = watchedIds.Union(ratingById.Keys).ToArray();
+            if (candidates.Length == 0)
+            {
+                return Ok(new { kind, genre, total = 0, hidden = 0, items = Array.Empty<object>() });
+            }
+
+            bool Wanted(BaseItem item) => kind switch
+            {
+                "films" => item is MediaBrowser.Controller.Entities.Movies.Movie,
+                "shows" => item is MediaBrowser.Controller.Entities.TV.Series,
+                _ => item is MediaBrowser.Controller.Entities.Movies.Movie || item is MediaBrowser.Controller.Entities.TV.Series,
+            };
+
+            // Everything that counts, then the part of it the viewer's own libraries can open.
+            var all = _libraryManager.GetItemList(new InternalItemsQuery { ItemIds = candidates })
+                .Where(Wanted)
+                .ToList();
+            var viewer = _userManager.GetUserById(currentUserId.Value);
+            var visibleIds = viewer == null
+                ? new HashSet<Guid>()
+                : _libraryManager.GetItemList(new InternalItemsQuery(viewer) { ItemIds = all.Select(i => i.Id).ToArray() })
+                    .Select(i => i.Id)
+                    .ToHashSet();
+
+            var items = all
+                .Where(i => visibleIds.Contains(i.Id))
+                .OrderBy(i => i.SortName ?? i.Name, StringComparer.OrdinalIgnoreCase)
+                .Take(1000)
+                .Select(i => new
+                {
+                    id = i.Id.ToString("N"),
+                    name = i.Name,
+                    year = i.ProductionYear,
+                    type = i is MediaBrowser.Controller.Entities.TV.Series ? "Series" : "Movie",
+                    watched = watchedIds.Contains(i.Id),
+                    rated = ratingById.ContainsKey(i.Id),
+                    rating = ratingById.TryGetValue(i.Id, out var v) ? v : (double?)null
+                })
+                .ToList();
+
+            return Ok(new { kind, genre, total = all.Count, hidden = all.Count - visibleIds.Count, items });
+        }
+
+        /// <summary>
         /// Finds users whose viewing taste is closest to this user's.
         /// </summary>
         /// <remarks>
@@ -1100,7 +1222,12 @@ namespace Jellyfin.Plugin.Ratings.Api
                 moviesWatched = watched.MovieCount;
                 seriesWatched = watched.SeriesCount;
                 totalMinutes = watched.PlayedMinutes;
-                alreadyCounted = watched.PlayedItemIds;
+                // Played movies and episodes, plus the SERIES those episodes belong to: a rating on
+                // a show is stored against the series, so without the series ids every show that
+                // was both watched and rated was counted twice (issue #107).
+                var counted = new HashSet<Guid>(watched.PlayedItemIds);
+                counted.UnionWith(watched.PlayedSeriesIds);
+                alreadyCounted = counted;
             }
 
             try

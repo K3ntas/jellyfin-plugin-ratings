@@ -61,6 +61,27 @@ namespace Jellyfin.Plugin.Ratings
         public HashSet<Guid> PlayedItemIds { get; } = new();
 
         /// <summary>
+        /// Gets the ids of the played movies.
+        /// </summary>
+        public HashSet<Guid> PlayedMovieIds { get; } = new();
+
+        /// <summary>
+        /// Gets the ids of the series the user has played an episode of.
+        /// </summary>
+        /// <remarks>
+        /// A rating on a show is stored against the series, never an episode, so this - not
+        /// <see cref="PlayedItemIds"/> - is what tells whether a rated show is already counted
+        /// (issue #107: watched-and-rated shows were counted twice).
+        /// </remarks>
+        public HashSet<Guid> PlayedSeriesIds { get; } = new();
+
+        /// <summary>
+        /// Gets, per genre, the titles (movie ids and series ids) that fed it, so a slice of the
+        /// taste chart can list what is in it.
+        /// </summary>
+        public Dictionary<string, HashSet<Guid>> TitlesByGenre { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
         /// Gets a value indicating whether there is enough data to be meaningful.
         /// </summary>
         public bool HasData => TotalMinutes > 0 && MinutesByGenre.Count > 0;
@@ -79,8 +100,9 @@ namespace Jellyfin.Plugin.Ratings
     /// </remarks>
     public class GenreAffinityService
     {
-        // Long enough that browsing profiles never recomputes, short enough that a user's chart
-        // reflects an evening's viewing by the next day.
+        // Long enough that browsing profiles never recomputes. A change to what a user has watched
+        // drops their entry straight away (WatchedStatsInvalidationService), so this only bounds
+        // how stale a profile can get if that event is ever missed.
         private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(30);
 
         private static readonly ConcurrentDictionary<Guid, (DateTime Expires, GenreProfile Profile)> _cache = new();
@@ -233,6 +255,7 @@ namespace Jellyfin.Plugin.Ratings
                     if (item is Movie)
                     {
                         profile.MovieCount++;
+                        profile.PlayedMovieIds.Add(item.Id);
                     }
                     else if (item is Episode ep && !ep.SeriesId.Equals(Guid.Empty))
                     {
@@ -271,6 +294,16 @@ namespace Jellyfin.Plugin.Ratings
 
                         profile.MinutesByGenre.TryGetValue(genre, out var current);
                         profile.MinutesByGenre[genre] = current + share;
+
+                        // A show is listed once under its genre, not once per episode.
+                        var titleId = item is Episode e2 && !e2.SeriesId.Equals(Guid.Empty) ? e2.SeriesId : item.Id;
+                        if (!profile.TitlesByGenre.TryGetValue(genre, out var titles))
+                        {
+                            titles = new HashSet<Guid>();
+                            profile.TitlesByGenre[genre] = titles;
+                        }
+
+                        titles.Add(titleId);
                     }
 
                     profile.TotalMinutes += minutes;
@@ -278,6 +311,7 @@ namespace Jellyfin.Plugin.Ratings
                 }
 
                 profile.SeriesCount = playedSeries.Count;
+                profile.PlayedSeriesIds.UnionWith(playedSeries);
             }
             catch (Exception ex)
             {
