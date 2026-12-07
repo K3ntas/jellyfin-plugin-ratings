@@ -669,6 +669,9 @@
             this.observeDetailPages();
             this.observeHomePageCards();
 
+            // Keep the header buttons out of the video player on every browser (issue #74).
+            this.initPlayerMarker();
+
             // Initialize unified button group container first
             this.initButtonGroup();
 
@@ -12756,6 +12759,33 @@
          *
          * @param {Element} group The #ratingsButtonGroup element.
          */
+        /**
+         * Marks the page (html.ratings-in-player) while the video player is up.
+         *
+         * The stylesheet hides the plugin's header buttons in the player with :has(), which
+         * Jellyfin Media Player (Chrome 83) and iOS before 15.4 do not support - there the menu
+         * arrow came back into the player's top bar, over the title (issue #74). The class gives
+         * those browsers the same rule. Checked on every mutation batch, unthrottled, so the
+         * buttons never flash into the player; one class lookup is cheap next to the batch itself.
+         */
+        initPlayerMarker: function () {
+            if (this._playerMarkerObserver || !document.body) {
+                return;
+            }
+            let inPlayer = null;
+            const mark = () => {
+                const now = !!document.querySelector('.videoPlayerContainer');
+                if (now !== inPlayer) {
+                    inPlayer = now;
+                    document.documentElement.classList.toggle('ratings-in-player', now);
+                }
+            };
+            this._playerMarkerObserver = new MutationObserver(mark);
+            this._playerMarkerObserver.observe(document.body, { childList: true, subtree: true });
+            window.addEventListener('hashchange', mark);
+            mark();
+        },
+
         keepHeaderGroupAttached: function (group) {
             const self = this;
             if (self._headerSlotObserver) {

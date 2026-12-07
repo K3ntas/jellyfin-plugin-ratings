@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/K3ntas/jellyfin-plugin-ratings/main/images/logo.png",
     "versions": [
       {
+        "version": "2.0.427.0",
+        "changelog": "The plugin's header buttons stay out of the video player's top bar on every browser, including Jellyfin Media Player and iPhones older than iOS 15.4, where the menu arrow still showed next to the title. In the phone header menu, count badges sit on the corner of their icon instead of covering it.",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/K3ntas/jellyfin-plugin-ratings/releases/download/v2.0.427.0/Jellyfin.Plugin.Ratings_2.0.427.0.zip",
+        "checksum": "53c9c592c287706bf2b00cc3b59e3b91",
+        "timestamp": "2026-12-07T19:20:00Z"
+      },
+      {
         "version": "2.0.426.0",
         "changelog": "Profile stats no longer count a show twice when it is both watched and rated, and they follow the watched mark straight away instead of up to 30 minutes later. Clicking Films or Shows on a profile lists the titles behind the number, and clicking a genre in the taste chart lists the titles in it.",
         "targetAbi": "10.11.0.0",
