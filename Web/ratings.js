@@ -192,6 +192,10 @@
                 statsShowsHint: 'Series with at least one episode marked as watched, plus series rated here',
                 statsHoursHint: 'Full running time of everything counted above (from the watched mark, not playback time)',
                 statsAvgHint: 'Average of your ratings',
+                statsClickToList: 'Click to see the list',
+                titlesWatched: 'Watched', titlesRated: 'Rated', titlesFilter: 'Filter…',
+                titlesNone: 'Nothing here yet', titlesHidden: '{n} more in libraries you cannot open',
+                genreClickToList: 'Click a genre to see its titles',
                 memberSince: 'Member since', notOnServer: 'Not on server', recentActivity: 'Recent Activity',
                 recentReviews: 'Recent Reviews', sectionFavoriteFilms: 'Favorite Films', settings: 'Settings',
                 showsLabel: 'Shows', similarTaste: 'Similar Taste', statsTitle: 'Stats', taste: 'Taste',
@@ -6379,8 +6383,8 @@
             // Stats
             html += '<section class="lb-side-card lb-anim"><h4 class="lb-side-title">' + self.t('statsTitle') + '</h4>' +
                 '<div class="lb-side-stats">' +
-                '<div class="lb-side-stat" title="' + self.escapeHtml(self.t('statsFilmsHint')) + '"><span class="lb-ss-num">' + (stats.moviesWatched || 0) + '</span><span class="lb-ss-lbl">' + self.t('filmsLabel') + '</span></div>' +
-                '<div class="lb-side-stat" title="' + self.escapeHtml(self.t('statsShowsHint')) + '"><span class="lb-ss-num">' + (stats.seriesWatched || 0) + '</span><span class="lb-ss-lbl">' + self.t('showsLabel') + '</span></div>' +
+                '<div class="lb-side-stat lb-side-stat-link" role="button" tabindex="0" onclick="RatingsPlugin.showProfileTitles(\'films\')" title="' + self.escapeHtml(self.t('statsFilmsHint') + '. ' + self.t('statsClickToList')) + '"><span class="lb-ss-num">' + (stats.moviesWatched || 0) + '</span><span class="lb-ss-lbl">' + self.t('filmsLabel') + '</span></div>' +
+                '<div class="lb-side-stat lb-side-stat-link" role="button" tabindex="0" onclick="RatingsPlugin.showProfileTitles(\'shows\')" title="' + self.escapeHtml(self.t('statsShowsHint') + '. ' + self.t('statsClickToList')) + '"><span class="lb-ss-num">' + (stats.seriesWatched || 0) + '</span><span class="lb-ss-lbl">' + self.t('showsLabel') + '</span></div>' +
                 '<div class="lb-side-stat" title="' + self.escapeHtml(self.t('statsHoursHint')) + '"><span class="lb-ss-num">' + (stats.totalWatchHours || 0) + '</span><span class="lb-ss-lbl">' + self.t('hoursLabel') + '</span></div>' +
                 '<div class="lb-side-stat" title="' + self.escapeHtml(self.t('statsAvgHint')) + '"><span class="lb-ss-num">' + (stats.averageRating ? self.formatAverage(stats.averageRating) : '0') + '</span><span class="lb-ss-lbl">' + self.t('avgLabel') + '</span></div>' +
                 '</div></section>';
@@ -6470,7 +6474,8 @@
                 slices.forEach(function (g, i) {
                     var pct = Math.max(0, Math.min(100, g.percent || 0));
                     var color = g.name === 'Other' ? '#4b5563' : self.GENRE_COLORS[i % self.GENRE_COLORS.length];
-                    circles += '<circle class="lb-donut-seg" cx="21" cy="21" r="' + r + '" fill="none"' +
+                    var segLink = g.name === 'Other' ? '' : ' data-genre="' + self.escapeHtml(g.name) + '" onclick="RatingsPlugin.showProfileTitles(\'genre\', this.getAttribute(\'data-genre\'))" style="cursor:pointer"';
+                    circles += '<circle class="lb-donut-seg"' + segLink + ' cx="21" cy="21" r="' + r + '" fill="none"' +
                         ' stroke="' + color + '" stroke-width="5"' +
                         ' stroke-dasharray="' + pct.toFixed(2) + ' ' + (100 - pct).toFixed(2) + '"' +
                         ' stroke-dashoffset="' + (25 - offset).toFixed(2) + '">' +
@@ -6492,7 +6497,8 @@
                 html += '<ul class="lb-genre-legend">';
                 slices.forEach(function (g, i) {
                     var color = g.name === 'Other' ? '#4b5563' : self.GENRE_COLORS[i % self.GENRE_COLORS.length];
-                    html += '<li><span class="lb-genre-dot" style="background:' + color + '"></span>' +
+                    var liLink = g.name === 'Other' ? '>' : ' class="lb-genre-link" data-genre="' + self.escapeHtml(g.name) + '" onclick="RatingsPlugin.showProfileTitles(\'genre\', this.getAttribute(\'data-genre\'))" title="' + self.escapeHtml(self.t('genreClickToList')) + '">';
+                    html += '<li' + liLink + '<span class="lb-genre-dot" style="background:' + color + '"></span>' +
                         '<span class="lb-genre-name">' + self.escapeHtml(g.name) + '</span>' +
                         '<span class="lb-genre-pct">' + (g.percent || 0).toFixed(1) + '%</span></li>';
                 });
@@ -6503,6 +6509,95 @@
             .catch(function () {
                 el.innerHTML = '<div class="lb-side-empty">Could not load taste breakdown</div>';
             });
+        },
+
+        /**
+         * Opens the list of titles behind a profile number: the Films or Shows count, or one
+         * genre of the taste chart (issue #107 - "34 shows" could not be checked against anything).
+         * @param {string} kind 'films', 'shows' or 'genre'.
+         * @param {string} [genre] The genre, for kind 'genre'.
+         */
+        showProfileTitles: function (kind, genre) {
+            var self = this;
+            var userId = self._viewingProfileUserId;
+            if (!userId || !window.ApiClient) return;
+            self.closeProfileTitles();
+
+            var heading = kind === 'films' ? self.t('filmsLabel') : (kind === 'shows' ? self.t('showsLabel') : String(genre || ''));
+            var modal = document.createElement('div');
+            modal.className = 'lb-settings-modal lb-titles-modal';
+            modal.id = 'lbTitlesModal';
+            modal.innerHTML = '<div class="lb-settings-content lb-titles-content">' +
+                '<div class="lb-settings-header"><h2>' + self.escapeHtml(heading) + ' <span class="lb-titles-count"></span></h2>' +
+                '<button class="lb-settings-close" onclick="RatingsPlugin.closeProfileTitles()">&times;</button></div>' +
+                '<div class="lb-settings-body">' +
+                '<input type="text" class="lb-titles-filter" placeholder="' + self.escapeHtml(self.t('titlesFilter')) + '" autocomplete="off">' +
+                '<div class="lb-titles-list"><div class="lb-loading-small">' + self.escapeHtml(self.t('loading')) + '</div></div>' +
+                '<div class="lb-titles-note"></div>' +
+                '</div></div>';
+            modal.addEventListener('click', function (e) { if (e.target === modal) self.closeProfileTitles(); });
+            document.body.appendChild(modal);
+            self._titlesKeyHandler = function (e) { if (e.key === 'Escape') self.closeProfileTitles(); };
+            document.addEventListener('keydown', self._titlesKeyHandler);
+
+            var url = ApiClient.serverAddress() + '/Social/Profile/' + encodeURIComponent(userId) + '/Titles?kind=' + encodeURIComponent(kind) +
+                (kind === 'genre' ? '&genre=' + encodeURIComponent(genre || '') : '');
+            fetch(url, { method: 'GET', credentials: 'include', headers: { 'Authorization': self.authHeader() } })
+                .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+                .then(function (data) {
+                    if (!document.getElementById('lbTitlesModal')) return;
+                    var items = (data && data.items) || [];
+                    var list = modal.querySelector('.lb-titles-list');
+                    modal.querySelector('.lb-titles-count').textContent = '(' + ((data && data.total) || items.length) + ')';
+                    if (!items.length) {
+                        list.innerHTML = '<div class="lb-empty">' + self.escapeHtml(self.t('titlesNone')) + '</div>';
+                    } else {
+                        var base = ApiClient.serverAddress();
+                        list.innerHTML = items.map(function (it) {
+                            var id = self.asItemGuid(String(it.id || ''));
+                            if (!id) return '';
+                            var sub = [];
+                            if (it.year) sub.push(String(it.year));
+                            if (it.watched) sub.push('<span class="lb-title-tag watched">' + self.escapeHtml(self.t('titlesWatched')) + '</span>');
+                            if (it.rated && it.rating != null) sub.push('<span class="lb-title-tag rated">★ ' + self.escapeHtml(self.ratingOutOf(it.rating)) + '</span>');
+                            return '<div class="lb-title-row" role="button" tabindex="0" data-name="' + self.escapeHtml(String(it.name || '').toLowerCase()) + '"' +
+                                ' onclick="RatingsPlugin.closeProfileTitles();RatingsPlugin.openMedia(\'' + id + '\')">' +
+                                '<div class="lb-title-poster" style="background-image:url(\'' + base + '/Items/' + id + '/Images/Primary?maxHeight=120&quality=85\')"></div>' +
+                                '<div class="lb-title-meta"><div class="lb-title-name">' + self.escapeHtml(it.name || '') + '</div>' +
+                                '<div class="lb-title-sub">' + sub.join(' · ') + '</div></div></div>';
+                        }).join('');
+                    }
+                    var hidden = (data && data.hidden) || 0;
+                    if (hidden > 0) {
+                        modal.querySelector('.lb-titles-note').textContent = self.t('titlesHidden').replace('{n}', hidden);
+                    }
+                    var filter = modal.querySelector('.lb-titles-filter');
+                    if (items.length < 8) {
+                        filter.style.display = 'none';
+                    }
+                    filter.addEventListener('input', function () {
+                        var q = filter.value.trim().toLowerCase();
+                        list.querySelectorAll('.lb-title-row').forEach(function (row) {
+                            row.style.display = !q || row.getAttribute('data-name').indexOf(q) !== -1 ? '' : 'none';
+                        });
+                    });
+                })
+                .catch(function (err) {
+                    var list = modal.querySelector('.lb-titles-list');
+                    if (list) list.innerHTML = '<div class="lb-error">' + self.escapeHtml(String(err && err.message || err)) + '</div>';
+                });
+        },
+
+        /**
+         * Closes the title list opened by showProfileTitles.
+         */
+        closeProfileTitles: function () {
+            var m = document.getElementById('lbTitlesModal');
+            if (m) m.remove();
+            if (this._titlesKeyHandler) {
+                document.removeEventListener('keydown', this._titlesKeyHandler);
+                this._titlesKeyHandler = null;
+            }
         },
 
         /**

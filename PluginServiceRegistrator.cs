@@ -49,6 +49,9 @@ namespace Jellyfin.Plugin.Ratings
             // Flushes debounced repository writes on shutdown so coalescing cannot lose the last
             // few seconds of changes across a restart.
             serviceCollection.AddHostedService<RepositoryFlushService>();
+
+            // Refreshes profile stats as soon as a user's watched state changes (issue #107).
+            serviceCollection.AddHostedService<WatchedStatsInvalidationService>();
         }
     }
 }

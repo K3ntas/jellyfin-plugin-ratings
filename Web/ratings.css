@@ -12211,3 +12211,96 @@ body:has(.videoPlayerContainer) #ratingsMenuToggle {
     z-index: 0;
     pointer-events: none;
 }
+
+/* Profile: Films / Shows numbers and genre slices open the list of titles behind them (#107). */
+.lb-side-stat-link {
+    cursor: pointer;
+}
+.lb-side-stat-link:hover,
+.lb-side-stat-link:focus-visible {
+    border-color: #00e054 !important;
+    outline: none;
+}
+.lb-genre-legend li.lb-genre-link {
+    cursor: pointer;
+    border-radius: 4px;
+    margin: 0 -4px;
+    padding: 1px 4px;
+}
+.lb-genre-legend li.lb-genre-link:hover {
+    background: rgba(255, 255, 255, 0.06);
+}
+.lb-titles-content {
+    max-width: 520px;
+}
+.lb-titles-count {
+    color: #8899aa;
+    font-weight: 400;
+    font-size: 0.8em;
+}
+.lb-titles-filter {
+    width: 100%;
+    box-sizing: border-box;
+    margin: 0 0 10px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid #2c3440;
+    background: #1c2228;
+    color: #fff;
+    font-size: 14px;
+}
+.lb-titles-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.lb-title-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.lb-title-row:hover,
+.lb-title-row:focus-visible {
+    background: rgba(255, 255, 255, 0.06);
+    outline: none;
+}
+.lb-title-poster {
+    width: 40px;
+    height: 60px;
+    flex-shrink: 0;
+    border-radius: 4px;
+    background: #2c3440 center / cover no-repeat;
+}
+.lb-title-meta {
+    min-width: 0;
+}
+.lb-title-name {
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.lb-title-sub {
+    color: #8899aa;
+    font-size: 12px;
+    margin-top: 3px;
+}
+.lb-title-tag.watched {
+    color: #00e054;
+}
+.lb-title-tag.rated {
+    color: #f5c518;
+}
+.lb-titles-note {
+    color: #8899aa;
+    font-size: 12px;
+    margin-top: 8px;
+}
+.lb-titles-note:empty {
+    display: none;
+}
