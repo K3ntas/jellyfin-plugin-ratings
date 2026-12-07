@@ -10821,6 +10821,28 @@ body.ratings-no-card-overlay .netflix-card.has-rating::after {
         font-size: 14px !important;
         padding: 2px 0 !important;
     }
+
+    /* Count badges sit on the icon's corner, not over the icon. Sized for the full header, a
+       16px badge 2px inside a 19px icon hid most of it - the Latest Media clock read as a red
+       blob with a number (issue #69). The panel's 6px padding leaves room above the buttons. */
+    #ratingsButtonGroup.ratings-menu-open .latest-media-badge,
+    #ratingsButtonGroup.ratings-menu-open .request-media-badge,
+    #ratingsButtonGroup.ratings-menu-open .chat-badge,
+    #ratingsButtonGroup.ratings-menu-open .chat-dm-badge {
+        top: -4px !important;
+        right: -5px !important;
+        min-width: 13px !important;
+        height: 13px !important;
+        font-size: 8px !important;
+        padding: 0 3px !important;
+        border-radius: 7px !important;
+    }
+
+    /* The chat icon's 3px top margin (made for the full header) made its button taller than the
+       others, so its badge sat higher than the Latest Media one. */
+    #ratingsButtonGroup.ratings-menu-open #chatBtn svg {
+        margin-top: 0 !important;
+    }
 }
 
 /* ----------------------------------------------------------------------------
@@ -11050,6 +11072,15 @@ body.ratings-no-card-overlay .netflix-card.has-rating::after {
    -------------------------------------------------------------------------- */
 body:has(.videoPlayerContainer) #ratingsButtonGroup,
 body:has(.videoPlayerContainer) #ratingsMenuToggle {
+    display: none !important;
+}
+
+/* The same, for browsers without :has() - Jellyfin Media Player (Chrome 83) and iOS before
+   15.4 drop the rule above entirely, and the menu arrow came back into the player bar. The
+   class is set by the plugin's header observer. Kept as its own rule: one unsupported selector
+   in a list voids the whole rule. */
+html.ratings-in-player #ratingsButtonGroup,
+html.ratings-in-player #ratingsMenuToggle {
     display: none !important;
 }
 
