@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/K3ntas/jellyfin-plugin-ratings/main/images/logo.png",
     "versions": [
       {
+        "version": "1.0.405.0",
+        "changelog": "Import ratings from Plex: in the plugin settings under Backup & Restore, enter the Plex server address and an X-Plex-Token, pick the Jellyfin user, preview the matches and import. Movies, shows and episodes are matched by IMDb, TMDb or TVDb id, then by title and year; ratings keep their original date. Security: list items can only be removed from your own lists, private and friends-only profiles also hide their rating list, the shared IMDb cache and debug details are admin only, and profile style values are checked before they are stored.",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/K3ntas/jellyfin-plugin-ratings/releases/download/v1.0.405.0/Jellyfin.Plugin.Ratings_1.0.405.0.zip",
+        "checksum": "0123456789abcdef0123456789abcdef",
+        "timestamp": "2026-12-22T12:00:00Z"
+      },
+      {
         "version": "1.0.404.0",
         "changelog": "The plugin's header buttons stay out of the video player's top bar on every browser, including Jellyfin Media Player and iPhones older than iOS 15.4, where the menu arrow still showed next to the title. In the phone header menu, count badges sit on the corner of their icon instead of covering it, and all badges are the same size.",
         "targetAbi": "10.11.0.0",

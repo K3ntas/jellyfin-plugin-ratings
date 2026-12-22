@@ -4,6 +4,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Net.Mime;
 using System.Threading.Tasks;
+using Jellyfin.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.Ratings.Data;
@@ -88,6 +89,13 @@ namespace Jellyfin.Plugin.Ratings.Api
             if (userId == null)
             {
                 return Unauthorized();
+            }
+
+            // Ordinary users only learn that the social API answers (ratings.js pings this on
+            // start-up). The data path and the list of who is connected are for admins only.
+            if (!IsAdmin(userId.Value))
+            {
+                return Ok(new { Initialized = true, CurrentUserId = userId.Value });
             }
 
             var repoDebugInfo = _socialRepository.GetDebugInfo();
@@ -2443,6 +2451,95 @@ namespace Jellyfin.Plugin.Ratings.Api
         /// which also takes the old <c>.Result</c> sync-over-async off the request path.
         /// </remarks>
         /// <returns>The user id, or null when unauthenticated.</returns>
+        /// <summary>
+        /// Keeps profile style values to plain CSS values. They are shown to everyone who opens
+        /// the profile, so nothing that can close a declaration, a rule or a tag is stored, each
+        /// value is length-capped, and the background image must be an http(s) or same-server URL.
+        /// </summary>
+        /// <param name="style">The submitted style, cleaned in place.</param>
+        private static void SanitizeProfileStyle(UserProfileStyle style)
+        {
+            static string Css(string? value, string fallback, int max = 200)
+            {
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    return fallback;
+                }
+
+                var v = value.Trim();
+                if (v.Length > max || v.IndexOfAny(new[] { '<', '>', ';', '{', '}', '\\', '"', '`' }) >= 0
+                    || v.Contains("url(", StringComparison.OrdinalIgnoreCase)
+                    || v.Contains("expression", StringComparison.OrdinalIgnoreCase)
+                    || v.Contains("javascript:", StringComparison.OrdinalIgnoreCase)
+                    || v.Contains("@import", StringComparison.OrdinalIgnoreCase))
+                {
+                    return fallback;
+                }
+
+                return v;
+            }
+
+            var d = new UserProfileStyle();
+            style.BackgroundType = Css(style.BackgroundType, d.BackgroundType, 20);
+            style.BackgroundColor = Css(style.BackgroundColor, d.BackgroundColor);
+            style.BackgroundGradient = string.IsNullOrWhiteSpace(style.BackgroundGradient) ? null : Css(style.BackgroundGradient, string.Empty, 400);
+            style.Theme = Css(style.Theme, d.Theme, 20);
+            style.AccentColor = Css(style.AccentColor, d.AccentColor);
+            style.FontFamily = Css(style.FontFamily, d.FontFamily);
+            style.UsernameColor = Css(style.UsernameColor, d.UsernameColor);
+            style.BioColor = Css(style.BioColor, d.BioColor);
+            style.StatsNumberColor = Css(style.StatsNumberColor, d.StatsNumberColor);
+            style.StatsLabelColor = Css(style.StatsLabelColor, d.StatsLabelColor);
+            style.TabActiveColor = Css(style.TabActiveColor, d.TabActiveColor);
+            style.TabInactiveColor = Css(style.TabInactiveColor, d.TabInactiveColor);
+            style.SectionHeaderColor = Css(style.SectionHeaderColor, d.SectionHeaderColor);
+            style.CardBackgroundColor = Css(style.CardBackgroundColor, d.CardBackgroundColor);
+            style.CardBorderColor = Css(style.CardBorderColor, d.CardBorderColor);
+            style.CardTextColor = Css(style.CardTextColor, d.CardTextColor);
+            style.CardShadow = Css(style.CardShadow, d.CardShadow);
+            style.ReviewTextColor = Css(style.ReviewTextColor, d.ReviewTextColor);
+            style.PosterBorderColor = Css(style.PosterBorderColor, d.PosterBorderColor);
+            style.PosterShadow = Css(style.PosterShadow, d.PosterShadow);
+            style.PosterHoverEffect = Css(style.PosterHoverEffect, d.PosterHoverEffect, 20);
+            style.RatingStarsColor = Css(style.RatingStarsColor, d.RatingStarsColor);
+            style.LinkColor = Css(style.LinkColor, d.LinkColor);
+            style.LikeColor = Css(style.LikeColor, d.LikeColor);
+            style.BackgroundBlur = Math.Clamp(style.BackgroundBlur, 0, 50);
+            style.BackgroundOverlayOpacity = Math.Clamp(style.BackgroundOverlayOpacity, 0, 100);
+            style.CardBorderRadius = Math.Clamp(style.CardBorderRadius, 0, 50);
+
+            var img = style.BackgroundImageUrl?.Trim();
+            if (string.IsNullOrEmpty(img))
+            {
+                style.BackgroundImageUrl = null;
+            }
+            else if (img.Length > 1000 || img.IndexOfAny(new[] { '"', '\'', '(', ')', '<', '>', '\\', ' ' }) >= 0)
+            {
+                style.BackgroundImageUrl = null;
+            }
+            else if (img.StartsWith('/') && !img.StartsWith("//", StringComparison.Ordinal))
+            {
+                style.BackgroundImageUrl = img;
+            }
+            else
+            {
+                style.BackgroundImageUrl = Uri.TryCreate(img, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) ? img : null;
+            }
+        }
+
+        private bool IsAdmin(Guid userId)
+        {
+            try
+            {
+                var user = _userManager.GetUserById(userId);
+                return user != null && user.HasPermission(PermissionKind.IsAdministrator);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         private Guid? GetCurrentUserId()
         {
             // 1. The normal path: whatever scheme was used, Jellyfin has already resolved it.
@@ -3672,6 +3769,13 @@ namespace Jellyfin.Plugin.Ratings.Api
                 return NotFound(new { error = "List not found" });
             }
 
+            // The item must be in this list: the owner check above is on the list in the URL,
+            // so without this an item id from someone else's list could be removed through your own.
+            if (!_socialRepository.GetListItems(listId).Any(i => i.Id == itemId))
+            {
+                return NotFound(new { error = "Item not found" });
+            }
+
             await _socialRepository.RemoveListItemAsync(itemId).ConfigureAwait(false);
             return Ok(new { success = true });
         }
@@ -3767,6 +3871,12 @@ namespace Jellyfin.Plugin.Ratings.Api
                 return Unauthorized();
             }
 
+            if (style == null)
+            {
+                return BadRequest(new { error = "Style is required" });
+            }
+
+            SanitizeProfileStyle(style);
             style.UserId = currentUserId.Value;
             var updated = await _socialRepository.SaveProfileStyleAsync(style).ConfigureAwait(false);
             return Ok(updated);
@@ -4233,7 +4343,14 @@ namespace Jellyfin.Plugin.Ratings.Api
         [ProducesResponseType(StatusCodes.Status200OK)]
         public async Task<ActionResult<ImdbCacheItem>> SaveImdbItem([FromBody] ImdbCacheItem item)
         {
-            if (string.IsNullOrEmpty(item.ImdbId))
+            // The cache is shared by every user, so only an admin may write into it.
+            var userId = GetCurrentUserId();
+            if (userId == null || !IsAdmin(userId.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Only administrators can change the IMDb cache" });
+            }
+
+            if (item == null || string.IsNullOrEmpty(item.ImdbId) || !System.Text.RegularExpressions.Regex.IsMatch(item.ImdbId, @"^tt\d{1,10}$"))
             {
                 return BadRequest(new { error = "IMDB ID is required" });
             }
@@ -4253,6 +4370,12 @@ namespace Jellyfin.Plugin.Ratings.Api
         [ProducesResponseType(StatusCodes.Status200OK)]
         public async Task<ActionResult<object>> RefreshImdbItem(string imdbId)
         {
+            var userId = GetCurrentUserId();
+            if (userId == null || !IsAdmin(userId.Value))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Only administrators can change the IMDb cache" });
+            }
+
             await _socialRepository.RemoveImdbCacheAsync(imdbId).ConfigureAwait(false);
             return Ok(new { success = true, message = "Cache cleared. Re-lookup to refresh." });
         }

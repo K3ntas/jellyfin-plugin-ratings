@@ -1211,6 +1211,44 @@
 
                             <div id="backupStatus" class="fieldDescription" style="color: #888;"></div>
 
+                            <h3 class="sectionTitle" style="font-size: 1.1em; margin-top: 1.5em; margin-bottom: 0.3em;">Import Ratings from Plex</h3>
+                            <div class="fieldDescription" style="margin-bottom: 12px;">
+                                Copies the star ratings of one Plex account into one Jellyfin user. Movies, shows and episodes are matched
+                                by IMDb / TMDb / TVDb id, then by title and year. Run <b>Preview</b> first: nothing is saved until you press <b>Import</b>.
+                                The token decides whose Plex ratings are read
+                                (<a href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" target="_blank" rel="noopener noreferrer" style="color:#00a4dc;">how to find your X-Plex-Token</a>).
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtPlexUrl">Plex server address</label>
+                                <input id="txtPlexUrl" type="text" is="emby-input" placeholder="http://192.168.1.10:32400" autocomplete="off" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtPlexToken">X-Plex-Token</label>
+                                <input id="txtPlexToken" type="password" is="emby-input" autocomplete="off" />
+                                <div class="fieldDescription">Used for this import only; it is not saved.</div>
+                            </div>
+                            <div class="selectContainer">
+                                <label class="selectLabel" for="selectPlexUser">Import into Jellyfin user</label>
+                                <select is="emby-select" id="selectPlexUser" class="emby-select-withcolor emby-select"></select>
+                            </div>
+                            <div class="checkboxContainer">
+                                <label class="emby-checkbox-label">
+                                    <input id="chkPlexOverwrite" type="checkbox" is="emby-checkbox" />
+                                    <span>Replace ratings the user already has in Jellyfin</span>
+                                </label>
+                            </div>
+                            <div class="checkboxContainer">
+                                <label class="emby-checkbox-label">
+                                    <input id="chkPlexExternal" type="checkbox" is="emby-checkbox" />
+                                    <span>Also keep ratings for titles that are not on this server (shown on the profile as "not on server")</span>
+                                </label>
+                            </div>
+                            <div style="display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0 12px;">
+                                <button type="button" is="emby-button" class="raised" id="btnPlexPreview"><span>Preview</span></button>
+                                <button type="button" is="emby-button" class="raised" id="btnPlexImport" style="background: #00a4dc;" disabled><span>Import</span></button>
+                            </div>
+                            <div id="plexImportResult" class="fieldDescription"></div>
+
                         </div>
                     </div>
 
@@ -1817,6 +1855,10 @@
                 background: rgba(255,255,255,0.1);
             }
 
+            /* Plex import: a disabled Import must look disabled (the inline colour hid it) */
+            #btnPlexImport[disabled] { opacity: 0.4; cursor: not-allowed; }
+            #plexImportResult th, #plexImportResult td { padding: 4px 8px !important; vertical-align: top; }
+            #plexImportResult th { white-space: nowrap; }
             /* Backup warning styles */
             .backup-warning {
                 background: rgba(220, 53, 69, 0.15);
@@ -2901,9 +2943,91 @@
                 e.target.value = '';
             });
 
+            // ---------- Import ratings from Plex (issue #108) ----------
+            (function () {
+                var esc = function (t) { var d = document.createElement('div'); d.textContent = t == null ? '' : String(t); return d.innerHTML; };
+                var lastPreviewKey = null;
+                var formKey = function () {
+                    return [document.getElementById('txtPlexUrl').value.trim(), document.getElementById('txtPlexToken').value.trim(),
+                        document.getElementById('selectPlexUser').value, document.getElementById('chkPlexOverwrite').checked,
+                        document.getElementById('chkPlexExternal').checked].join('|');
+                };
+                var importBtn = document.getElementById('btnPlexImport');
+                ['txtPlexUrl', 'txtPlexToken', 'selectPlexUser', 'chkPlexOverwrite', 'chkPlexExternal'].forEach(function (id) {
+                    var el = document.getElementById(id);
+                    var off = function () { if (formKey() !== lastPreviewKey) importBtn.disabled = true; };
+                    el.addEventListener('input', off);
+                    el.addEventListener('change', off);
+                });
+
+                window.ratingsLoadPlexUsers = function () {
+                    var sel = document.getElementById('selectPlexUser');
+                    if (sel.options.length) return;
+                    ApiClient.getUsers().then(function (users) {
+                        var me = ApiClient.getCurrentUserId();
+                        sel.innerHTML = (users || []).map(function (u) {
+                            return '<option value="' + esc(u.Id) + '"' + (u.Id === me ? ' selected' : '') + '>' + esc(u.Name) + '</option>';
+                        }).join('');
+                    });
+                };
+
+                var labels = { import: 'Will import', update: 'Will replace', same: 'Already the same', kept: 'Kept (already rated)', external: 'Not on server, kept', unmatched: 'No match' };
+                var doneLabels = { import: 'Imported', update: 'Replaced', same: 'Already the same', kept: 'Kept (already rated)', external: 'Not on server, kept', unmatched: 'No match' };
+
+                function run(dryRun) {
+                    var out = document.getElementById('plexImportResult');
+                    var body = {
+                        ServerUrl: document.getElementById('txtPlexUrl').value.trim(),
+                        Token: document.getElementById('txtPlexToken').value.trim(),
+                        UserId: document.getElementById('selectPlexUser').value,
+                        Overwrite: document.getElementById('chkPlexOverwrite').checked,
+                        IncludeNotOnServer: document.getElementById('chkPlexExternal').checked,
+                        DryRun: dryRun
+                    };
+                    var key = formKey();
+                    Dashboard.showLoadingMsg();
+                    out.textContent = dryRun ? 'Reading Plex...' : 'Importing...';
+                    fetch(ApiClient.serverAddress() + '/Ratings/Import/Plex', {
+                        method: 'POST',
+                        headers: { 'Authorization': 'MediaBrowser Token="' + ApiClient.accessToken() + '"', 'Content-Type': 'application/json' },
+                        body: JSON.stringify(body)
+                    })
+                    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status)); return d; }); })
+                    .then(function (d) {
+                        Dashboard.hideLoadingMsg();
+                        var L = dryRun ? labels : doneLabels;
+                        var head = '<div style="margin-bottom:8px;color:#ddd;"><b>' + (dryRun ? 'Preview' : 'Done') + '</b> for ' + esc(d.user) + ': ' +
+                            d.plexRatings + ' ratings found in Plex (' + esc((d.libraries || []).join(', ')) + '), ' + d.matched + ' matched.<br>' +
+                            (dryRun ? 'Will import ' : 'Imported ') + d.imported + ', ' + (dryRun ? 'will replace ' : 'replaced ') + d.updated +
+                            ', already the same ' + d.same + ', kept ' + d.kept + ', not on server ' + d.external + ', no match ' + d.unmatched + '.</div>';
+                        var rows = (d.rows || []).map(function (r) {
+                            var color = r.action === 'unmatched' ? '#e57373' : (r.action === 'import' || r.action === 'update' || r.action === 'external' ? '#81c784' : '#999');
+                            return '<tr><td>' + esc(r.plex) + '</td><td>' + esc(r.rating) + '</td><td>' + esc(r.jellyfin || '') + '</td><td style="color:' + color + '">' + esc(L[r.action] || r.action) + '</td></tr>';
+                        }).join('');
+                        out.innerHTML = head + (rows ? '<div style="max-height:360px;overflow:auto;border:1px solid #333;border-radius:6px;"><table style="width:100%;border-collapse:collapse;font-size:.9em;">' +
+                            '<thead><tr style="text-align:left;color:#aaa;"><th style="padding:4px 6px;">Plex</th><th>Rating</th><th>Jellyfin</th><th>Result</th></tr></thead><tbody>' +
+                            rows.replace(/<td>/g, '<td style="padding:3px 6px;border-top:1px solid #2a2a2a;">') + '</tbody></table></div>' : '');
+                        lastPreviewKey = dryRun ? key : null;
+                        importBtn.disabled = !dryRun || (d.imported + d.updated + d.external) === 0;
+                    })
+                    .catch(function (err) {
+                        Dashboard.hideLoadingMsg();
+                        out.innerHTML = '<span style="color:#e57373;">' + esc(err.message) + '</span>';
+                        importBtn.disabled = true;
+                    });
+                }
+
+                document.getElementById('btnPlexPreview').addEventListener('click', function () { run(true); });
+                importBtn.addEventListener('click', function () {
+                    if (formKey() !== lastPreviewKey) { importBtn.disabled = true; return; }
+                    run(false);
+                });
+            })();
+
             document.querySelector('#ratingsConfigPage').addEventListener('pageshow', function () {
                 Dashboard.showLoadingMsg();
                 checkBackupStatus();
+                if (window.ratingsLoadPlexUsers) window.ratingsLoadPlexUsers();
                 ApiClient.getPluginConfiguration(RatingsConfig.pluginId).then(function (config) {
                     // Core settings
                     document.querySelector('#chkEnableRatings').checked = config.EnableRatings;
