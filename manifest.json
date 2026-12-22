@@ -13,7 +13,7 @@
         "changelog": "Import ratings from Plex: in the plugin settings under Backup & Restore, enter the Plex server address and an X-Plex-Token, pick the Jellyfin user, preview the matches and import. Movies, shows and episodes are matched by IMDb, TMDb or TVDb id, then by title and year; ratings keep their original date. Security: list items can only be removed from your own lists, private and friends-only profiles also hide their rating list, the shared IMDb cache and debug details are admin only, and profile style values are checked before they are stored.",
         "targetAbi": "10.11.0.0",
         "sourceUrl": "https://github.com/K3ntas/jellyfin-plugin-ratings/releases/download/v2.0.428.0/Jellyfin.Plugin.Ratings_2.0.428.0.zip",
-        "checksum": "0123456789abcdef0123456789abcdef",
+        "checksum": "a0e305fa82f19f996bc26782cfa2aa90",
         "timestamp": "2026-12-22T10:00:00Z"
       },
       {
