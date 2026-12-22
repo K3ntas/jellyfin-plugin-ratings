@@ -415,7 +415,7 @@ namespace Jellyfin.Plugin.Ratings.Data
         /// <param name="reviewText">Optional review text.</param>
         /// <param name="snapshot">Optional title/year/type/poster to remember with the rating.</param>
         /// <returns>The created or updated rating.</returns>
-        public async Task<UserRating> SetRatingAsync(Guid userId, Guid itemId, double rating, string? tmdbId = null, string? imdbId = null, string? aniDbId = null, string? reviewText = null, RatingSnapshot? snapshot = null)
+        public async Task<UserRating> SetRatingAsync(Guid userId, Guid itemId, double rating, string? tmdbId = null, string? imdbId = null, string? aniDbId = null, string? reviewText = null, RatingSnapshot? snapshot = null, DateTime? ratedAt = null)
         {
             // One decimal place, decided here rather than at the call sites so nothing can put
             // 7.30000000000000004 (or a value from a hand-made API call) into the file. Doing it
@@ -476,6 +476,14 @@ namespace Jellyfin.Plugin.Ratings.Data
                     AniDbId = aniDbId,
                     ReviewText = string.IsNullOrWhiteSpace(reviewText) ? null : reviewText
                 };
+
+                // An imported rating keeps the date it was really given (Plex import, #108), so a
+                // few hundred of them do not all land at the top of the activity feed as "now".
+                if (ratedAt.HasValue && ratedAt.Value < DateTime.UtcNow)
+                {
+                    newRating.CreatedAt = ratedAt.Value;
+                    newRating.UpdatedAt = ratedAt.Value;
+                }
 
                 ApplySnapshot(newRating, snapshot);
 

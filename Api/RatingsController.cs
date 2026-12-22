@@ -633,6 +633,19 @@ namespace Jellyfin.Plugin.Ratings.Api
                 // Use provided userId or fall back to authenticated user
                 var targetUserId = userId ?? authUserId;
 
+                // Other users' lists stay visible (profiles show them), but a profile its owner
+                // set to Private or Friends-only is honoured here too - the Social endpoints
+                // already did, so this route was the way around that setting.
+                if (targetUserId != authUserId && !IsAdminRequest(authUserId))
+                {
+                    var visibility = _socialRepository.GetProfile(targetUserId)?.Privacy?.ProfileVisibility;
+                    if (visibility == "Private"
+                        || (visibility == "Friends" && !_socialRepository.AreFriends(authUserId, targetUserId)))
+                    {
+                        return NotFound("Profile is not public");
+                    }
+                }
+
                 // Allow viewing other users' ratings for profile pages
                 // Privacy settings are handled at the profile API level
 
@@ -2716,6 +2729,199 @@ namespace Jellyfin.Plugin.Ratings.Api
                 _logger.LogError(ex, "Error building latest announced media");
                 return StatusCode(500, "Internal server error");
             }
+        }
+
+        /// <summary>
+        /// Imports a Plex account's ratings for a Jellyfin user (issue #108).
+        /// </summary>
+        /// <remarks>
+        /// Reads every rated movie, show and episode from the Plex server, matches them to the
+        /// Jellyfin library (IMDb / TMDb / TVDb ids, then title and year when unambiguous; episodes
+        /// through their show) and stores them as that user's ratings. DryRun only reports what
+        /// would happen. Ratings the user already has in Jellyfin are kept unless Overwrite is set.
+        /// Titles not in the library can be kept as "not on this server" ratings when they carry a
+        /// TMDb id. Admin only: it reaches out to an address the caller chooses, and writes ratings
+        /// for another user.
+        /// </remarks>
+        /// <param name="request">Import options.</param>
+        /// <returns>A summary and one row per Plex rating.</returns>
+        [HttpPost("Import/Plex")]
+        [Authorize]
+        public async Task<ActionResult<object>> ImportFromPlex([FromBody] PlexImportRequest? request)
+        {
+            var callerId = await GetAuthenticatedUserIdAsync().ConfigureAwait(false);
+            if (!IsAdminRequest(callerId))
+            {
+                return StatusCode(403, new { error = "Only administrators can import ratings" });
+            }
+
+            if (request == null || string.IsNullOrWhiteSpace(request.ServerUrl) || string.IsNullOrWhiteSpace(request.Token))
+            {
+                return BadRequest(new { error = "Plex server address and token are required" });
+            }
+
+            if (!Uri.TryCreate(request.ServerUrl.Trim(), UriKind.Absolute, out var plexUri)
+                || (plexUri.Scheme != Uri.UriSchemeHttp && plexUri.Scheme != Uri.UriSchemeHttps)
+                || !string.IsNullOrEmpty(plexUri.UserInfo))
+            {
+                return BadRequest(new { error = "The Plex address must look like http://192.168.1.10:32400" });
+            }
+
+            var user = request.UserId == Guid.Empty ? null : _userManager.GetUserById(request.UserId);
+            if (user == null)
+            {
+                return BadRequest(new { error = "Choose the Jellyfin user to import into" });
+            }
+
+            PlexScan scan;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+                scan = await PlexImporter.ScanAsync(plexUri.GetLeftPart(UriPartial.Path), request.Token.Trim(), cts.Token).ConfigureAwait(false);
+            }
+            catch (PlexAuthException)
+            {
+                return BadRequest(new { error = "Plex rejected the token. Check that it is the X-Plex-Token of the account whose ratings you want." });
+            }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException || ex is TaskCanceledException || ex is OperationCanceledException)
+            {
+                _logger.LogInformation(ex, "Plex import: could not read {Url}", plexUri.GetLeftPart(UriPartial.Authority));
+                return BadRequest(new { error = "Could not read the Plex server at " + plexUri.GetLeftPart(UriPartial.Authority) + ": " + ex.Message });
+            }
+
+            var config = Plugin.Instance?.Configuration;
+            var min = MinAllowedRating(config);
+            var max = MaxAllowedRating(config);
+            var index = PlexImporter.BuildIndex(_libraryManager);
+            var rows = new List<object>();
+            int matched = 0, imported = 0, updated = 0, same = 0, kept = 0, external = 0, unmatched = 0;
+
+            foreach (var p in scan.Rated.OrderBy(r => r.Kind == "episode" ? 1 : 0).ThenBy(r => r.Label, StringComparer.OrdinalIgnoreCase))
+            {
+                var rating = Math.Round(Math.Clamp(p.Rating, min, max), 1);
+                string how;
+                MediaBrowser.Controller.Entities.BaseItem? item;
+                if (p.Kind == "episode")
+                {
+                    PlexRatedItem? show = null;
+                    if (p.ShowKey != null)
+                    {
+                        scan.Shows.TryGetValue(p.ShowKey, out show);
+                    }
+
+                    item = index.FindEpisode(p, show);
+                    how = "episode";
+                }
+                else
+                {
+                    item = index.FindTitle(p, out how);
+                }
+
+                string action;
+                if (item != null)
+                {
+                    matched++;
+                    string? tmdbId = null, imdbId = null, aniDbId = null;
+                    if (item.ProviderIds != null)
+                    {
+                        item.ProviderIds.TryGetValue("Tmdb", out tmdbId);
+                        item.ProviderIds.TryGetValue("Imdb", out imdbId);
+                        item.ProviderIds.TryGetValue("AniDB", out aniDbId);
+                    }
+                    var existing = _repository.GetUserRating(user.Id, item.Id, tmdbId, imdbId, aniDbId);
+                    if (existing != null && Math.Abs(existing.Rating - rating) < 0.05)
+                    {
+                        action = "same";
+                        same++;
+                    }
+                    else if (existing != null && !request.Overwrite)
+                    {
+                        action = "kept";
+                        kept++;
+                    }
+                    else
+                    {
+                        action = existing != null ? "update" : "import";
+                        if (existing != null) { updated++; } else { imported++; }
+                        if (!request.DryRun)
+                        {
+                            var snapshot = new RatingSnapshot
+                            {
+                                Title = item.Name,
+                                Year = item.ProductionYear,
+                                MediaType = item is MediaBrowser.Controller.Entities.TV.Series ? "Series" : "Movie",
+                                IsExternal = false
+                            };
+                            var saved = await _repository.SetRatingAsync(user.Id, item.Id, rating, tmdbId, imdbId, aniDbId, null, snapshot, p.RatedAt).ConfigureAwait(false);
+                            QueueTmdbPosterBackfill(saved);
+                            WriteNativeRating(user.Id, item, rating);
+                        }
+                    }
+
+                    rows.Add(new { plex = p.Label, kind = p.Kind, rating, match = how, jellyfinId = item.Id.ToString("N"), jellyfin = item.Name, action, existing = existing?.Rating });
+                    continue;
+                }
+
+                if (request.IncludeNotOnServer && p.Kind != "episode" && !string.IsNullOrEmpty(p.Tmdb) && p.Tmdb.All(char.IsDigit))
+                {
+                    var mediaType = p.Kind == "show" ? "Series" : "Movie";
+                    var extId = GetExternalItemId(p.Tmdb, mediaType);
+                    var existing = _repository.GetUserRating(user.Id, extId, p.Tmdb);
+                    if (existing != null && (!request.Overwrite || Math.Abs(existing.Rating - rating) < 0.05))
+                    {
+                        action = Math.Abs(existing.Rating - rating) < 0.05 ? "same" : "kept";
+                        if (action == "same") { same++; } else { kept++; }
+                    }
+                    else
+                    {
+                        action = "external";
+                        external++;
+                        if (!request.DryRun)
+                        {
+                            var snapshot = new RatingSnapshot
+                            {
+                                Title = SanitizeInput(p.Title, 300),
+                                Year = p.Year,
+                                MediaType = mediaType,
+                                IsExternal = true
+                            };
+                            var saved = await _repository.SetRatingAsync(user.Id, extId, rating, p.Tmdb, p.Imdb, null, null, snapshot, p.RatedAt).ConfigureAwait(false);
+                            QueueTmdbPosterBackfill(saved);
+                        }
+                    }
+
+                    rows.Add(new { plex = p.Label, kind = p.Kind, rating, match = "tmdb", jellyfinId = (string?)null, jellyfin = (string?)null, action, existing = existing?.Rating });
+                    continue;
+                }
+
+                unmatched++;
+                rows.Add(new { plex = p.Label, kind = p.Kind, rating, match = (string?)null, jellyfinId = (string?)null, jellyfin = (string?)null, action = "unmatched", existing = (double?)null });
+            }
+
+            if (!request.DryRun)
+            {
+                GenreAffinityService.Invalidate(user.Id);
+                _logger.LogInformation(
+                    "Plex import for {User}: {Imported} new, {Updated} updated, {External} not on server, {Kept} kept, {Unmatched} unmatched",
+                    user.Username, imported, updated, external, kept, unmatched);
+            }
+
+            return Ok(new
+            {
+                dryRun = request.DryRun,
+                user = user.Username,
+                libraries = scan.Libraries,
+                scanned = scan.ItemsScanned,
+                plexRatings = scan.Rated.Count,
+                matched,
+                imported,
+                updated,
+                same,
+                kept,
+                external,
+                unmatched,
+                rows
+            });
         }
 
         /// <summary>
@@ -7419,6 +7625,30 @@ namespace Jellyfin.Plugin.Ratings.Api
     /// <summary>
     /// Request body for the FirstSeen lookup (issue #106).
     /// </summary>
+    /// <summary>
+    /// Options for <see cref="RatingsController.ImportFromPlex"/>.
+    /// </summary>
+    public sealed class PlexImportRequest
+    {
+        /// <summary>Gets or sets the Plex server address.</summary>
+        public string ServerUrl { get; set; } = string.Empty;
+
+        /// <summary>Gets or sets the X-Plex-Token.</summary>
+        public string Token { get; set; } = string.Empty;
+
+        /// <summary>Gets or sets the Jellyfin user to import into.</summary>
+        public Guid UserId { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether to only report.</summary>
+        public bool DryRun { get; set; } = true;
+
+        /// <summary>Gets or sets a value indicating whether to replace ratings already in Jellyfin.</summary>
+        public bool Overwrite { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether to keep ratings for titles not on this server.</summary>
+        public bool IncludeNotOnServer { get; set; }
+    }
+
     public sealed class FirstSeenRequest
     {
         /// <summary>

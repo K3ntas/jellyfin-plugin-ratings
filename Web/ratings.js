@@ -1534,7 +1534,7 @@
                     '<div style="background:' + statusColor + ';width:8px;height:8px;border-radius:50%;position:absolute;bottom:0;right:0;border:2px solid #1a1a1a;"></div>' +
                     '</div>' +
                     '<span style="margin-left:8px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + self.escapeHtml(user.username) + friendBadge + '</span>' +
-                    '<span style="margin-left:6px;font-size:11px;color:' + statusColor + ';">' + user.status + '</span>' +
+                    '<span style="margin-left:6px;font-size:11px;color:' + statusColor + ';">' + self.escapeHtml(user.status) + '</span>' +
                     addBtn +
                     '</div>';
             });
