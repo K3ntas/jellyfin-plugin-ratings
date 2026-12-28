@@ -10678,6 +10678,9 @@ body.ratings-no-card-overlay .netflix-card.has-rating::after {
         background: transparent !important;
         color: #fff !important;
         cursor: pointer !important;
+        /* The activity dot sits on the corner of this round button; with the inherited
+           overflow:hidden the circle's edge sliced it into a leaf shape. */
+        overflow: visible !important;
     }
 
     /* Open state shows in the arrow itself (it flips) rather than a filled disc behind it. */
@@ -10694,14 +10697,16 @@ body.ratings-no-card-overlay .netflix-card.has-rating::after {
 
     /* Jellyfin 12 draws the account avatar with a 30px glyph while every other header icon is
        22px, which leaves it looming over the rest of the row on a phone. Brought into line with
-       its neighbours. Scoped to phones only - the desktop header has room for it. */
-    header.MuiAppBar-root .MuiToolbar-root .MuiAvatar-root {
+       its neighbours. Scoped to phones only - the desktop header has room for it.
+       Only the default person glyph is shrunk: a real profile picture is an <img> that has to
+       fill its circle, and sizing it to 22px left a small square inside a grey disc (#109). A
+       browser without :has() drops this rule and simply keeps Jellyfin's own avatar size. */
+    header.MuiAppBar-root .MuiToolbar-root .MuiAvatar-root:not(:has(img)) {
         width: 30px !important;
         height: 30px !important;
     }
 
-    header.MuiAppBar-root .MuiToolbar-root .MuiAvatar-root svg,
-    header.MuiAppBar-root .MuiToolbar-root .MuiAvatar-root img {
+    header.MuiAppBar-root .MuiToolbar-root .MuiAvatar-root:not(:has(img)) svg {
         width: 22px !important;
         height: 22px !important;
     }
