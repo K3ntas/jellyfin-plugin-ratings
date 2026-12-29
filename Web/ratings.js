@@ -13867,7 +13867,7 @@
             // measurably faster here than /Items/Latest (which does extra per-view/grouping work),
             // so we use it directly. This runs on a timer in the background; see the interval below.
             Promise.all([
-                fetch(`${baseUrl}/Users/${userId}/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Movie,Series,Episode&Recursive=true&Limit=50&Fields=DateCreated,SeriesId,Path,SeriesName`, {
+                fetch(`${baseUrl}/Users/${userId}/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Movie,Series,Episode&Recursive=true&CollapseBoxSetItems=false&Limit=50&Fields=DateCreated,SeriesId,Path,SeriesName`, {
                     method: 'GET',
                     credentials: 'include',
                     headers: { 'Authorization': authHeader }
@@ -14040,7 +14040,7 @@
             // query directly. 1) new movies/series 2) latest episodes (to detect series with new content).
             Promise.all([
                 // New movies and series
-                fetch(`${baseUrl}/Users/${userId}/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Movie,Series&Recursive=true&Limit=30&Fields=PrimaryImageAspectRatio,Genres,ProductionYear,DateCreated,Path`, {
+                fetch(`${baseUrl}/Users/${userId}/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Movie,Series&Recursive=true&CollapseBoxSetItems=false&Limit=30&Fields=PrimaryImageAspectRatio,Genres,ProductionYear,DateCreated,Path`, {
                     method: 'GET',
                     credentials: 'include',
                     headers: { 'Authorization': authHeader }
