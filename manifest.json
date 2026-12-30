@@ -13,7 +13,7 @@
         "changelog": "Latest Media lists a movie added to an existing collection, even with \"Group movies into collections\" switched on (thanks @huiitre, #110). Several files under one movie title arriving together now send one new-media notification instead of one each. Sorting the library by IMDb rating, release date or date added loads one page at a time instead of the whole library (about 2.6 s per page before). Rating lists, profiles and the sorted library no longer show titles from libraries the viewer cannot open. Background checks for direct messages and request updates pause while the tab is hidden.",
         "targetAbi": "10.11.0.0",
         "sourceUrl": "https://github.com/K3ntas/jellyfin-plugin-ratings/releases/download/v2.0.431.0/Jellyfin.Plugin.Ratings_2.0.431.0.zip",
-        "checksum": "0123456789abcdef0123456789abcdef",
+        "checksum": "edc00478adf681aab45f321e3d893607",
         "timestamp": "2026-12-30T12:00:00Z"
       },
       {
