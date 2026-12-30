@@ -11985,7 +11985,9 @@
 
                 // Update badge periodically
                 self.updateRequestBadge(btn);
-                setInterval(() => self.updateRequestBadge(btn), 30000); // Update every 30 seconds
+                // Every 30 seconds while the tab is visible, plus once when it comes back into view.
+                setInterval(() => { if (!document.hidden) self.updateRequestBadge(btn); }, 30000);
+                document.addEventListener('visibilitychange', () => { if (!document.hidden) self.updateRequestBadge(btn); });
 
                 // Create modal
                 const modal = document.createElement('div');
@@ -27073,10 +27075,21 @@
             const self = this;
             // Initial load
             this.loadDMUnreadCount();
-            // Poll every 5 seconds
+            // Every 5 s while the chat is open, every 10 s (like the public-chat badge) while it is
+            // closed, and not at all in a hidden tab - it used to fire every 5 s in every open tab,
+            // seen or not, making it the busiest request the plugin sends.
+            let dmTick = 0;
             setInterval(function () {
+                dmTick++;
+                if (document.hidden) return;
+                if (!self.chatOpen && dmTick % 2 !== 0) return;
                 self.loadDMUnreadCount();
             }, 5000);
+            document.addEventListener('visibilitychange', function () {
+                if (!document.hidden) {
+                    self.loadDMUnreadCount();
+                }
+            });
         },
 
         /**

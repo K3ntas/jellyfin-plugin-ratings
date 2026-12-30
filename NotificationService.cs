@@ -44,6 +44,13 @@ namespace Jellyfin.Plugin.Ratings
         private static readonly TimeSpan NewSeriesWindow = TimeSpan.FromHours(6);
         private readonly ConcurrentDictionary<Guid, DateTime> _recentlyAnnouncedSeries = new ConcurrentDictionary<Guid, DateTime>();
 
+        // Title+year+type of movie/series notifications queued recently. Several files that
+        // Jellyfin sees as separate movies under one title (episodes dropped into a movie folder,
+        // or two copies of one film) each sent everyone the same "new movie" notification - eight
+        // identical ones for one show on a real server. One per title per window is enough.
+        private readonly ConcurrentDictionary<string, DateTime> _recentTitleNotifications = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private static readonly TimeSpan DuplicateTitleWindow = TimeSpan.FromMinutes(30);
+
         // Items added longer ago than this are part of the EXISTING library, not "new media".
         // Secondary sanity gate only - the authoritative check is the persistent seen-media set
         // (stable content keys), because DateCreated is unreliable: a rescan/re-add resets it to
@@ -682,6 +689,21 @@ namespace Jellyfin.Plugin.Ratings
             }
 
             var cleanedTitle = CleanTitle(title);
+
+            var now = DateTime.UtcNow;
+            var titleKey = mediaType + "|" + cleanedTitle + "|" + (year?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty);
+            if (_recentTitleNotifications.TryGetValue(titleKey, out var queuedAt) && now - queuedAt < DuplicateTitleWindow)
+            {
+                _logger.LogInformation("Not queuing another notification for '{Title}' - one with the same title was queued {Minutes:F0} min ago", cleanedTitle, (now - queuedAt).TotalMinutes);
+                return;
+            }
+
+            _recentTitleNotifications[titleKey] = now;
+            foreach (var old in _recentTitleNotifications.Where(kv => now - kv.Value > DuplicateTitleWindow).Select(kv => kv.Key).ToList())
+            {
+                _recentTitleNotifications.TryRemove(old, out _);
+            }
+
             var notification = new NewMediaNotification
             {
                 ItemId = itemId,

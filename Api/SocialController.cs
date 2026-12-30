@@ -99,7 +99,7 @@ namespace Jellyfin.Plugin.Ratings.Api
             }
 
             var repoDebugInfo = _socialRepository.GetDebugInfo();
-            _logger.LogInformation("[Social] Debug info requested by user {UserId}", userId);
+            _logger.LogDebug("[Social] Debug info requested by user {UserId}", userId);
 
             var connectedUserIds = _webSocketListener.GetConnectedUserIds();
             var connectedUserNames = connectedUserIds
@@ -650,6 +650,18 @@ namespace Jellyfin.Plugin.Ratings.Api
         /// </remarks>
         /// <param name="ratings">Ratings to filter.</param>
         /// <returns>The ratings a profile shows.</returns>
+        /// <summary>
+        /// An item lookup carrying the signed-in viewer, so Jellyfin applies their library access.
+        /// </summary>
+        /// <param name="ids">Item ids.</param>
+        /// <returns>The query.</returns>
+        private InternalItemsQuery ViewerQuery(Guid[] ids)
+        {
+            var viewerId = GetCurrentUserId();
+            var viewer = viewerId.HasValue ? _userManager.GetUserById(viewerId.Value) : null;
+            return viewer != null ? new InternalItemsQuery(viewer) { ItemIds = ids } : new InternalItemsQuery { ItemIds = ids };
+        }
+
         private List<UserRating> WithoutRemovedMedia(List<UserRating> ratings)
         {
             var ids = ratings.Where(r => !r.IsExternal && r.ItemId != Guid.Empty).Select(r => r.ItemId).Distinct().ToArray();
@@ -660,7 +672,9 @@ namespace Jellyfin.Plugin.Ratings.Api
 
             try
             {
-                var present = new HashSet<Guid>(_libraryManager.GetItemList(new InternalItemsQuery { ItemIds = ids }).Select(i => i.Id));
+                // Looked up as the viewer, so a title in a library the viewer cannot open is left
+                // out of someone else's profile like a removed one (library permissions).
+                var present = new HashSet<Guid>(_libraryManager.GetItemList(ViewerQuery(ids)).Select(i => i.Id));
                 return ratings.Where(r => r.IsExternal || present.Contains(r.ItemId)).ToList();
             }
             catch (Exception ex)
@@ -684,7 +698,7 @@ namespace Jellyfin.Plugin.Ratings.Api
                 var ids = ratings.Select(r => r.ItemId).Where(id => id != Guid.Empty).Distinct().ToArray();
                 if (ids.Length > 0)
                 {
-                    foreach (var item in _libraryManager.GetItemList(new InternalItemsQuery { ItemIds = ids }))
+                    foreach (var item in _libraryManager.GetItemList(ViewerQuery(ids)))
                     {
                         itemMap[item.Id] = item;
                     }
