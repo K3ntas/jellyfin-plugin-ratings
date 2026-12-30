@@ -13,7 +13,7 @@
         "changelog": "Library permissions are now really enforced everywhere the plugin lists titles: recent activity, top rated, search, Latest Media, profiles, rating lists and the sorted library. A user without access to a library no longer sees titles or posters from it. Includes everything from 2.0.431.0 (Latest Media collections fix from #110, one notification per title, faster sorted library, lighter background polling).",
         "targetAbi": "10.11.0.0",
         "sourceUrl": "https://github.com/K3ntas/jellyfin-plugin-ratings/releases/download/v2.0.432.0/Jellyfin.Plugin.Ratings_2.0.432.0.zip",
-        "checksum": "0123456789abcdef0123456789abcdef",
+        "checksum": "51ed5391aebcbe20f18afb6ceba2fda1",
         "timestamp": "2026-12-30T21:00:00Z"
       },
       {
