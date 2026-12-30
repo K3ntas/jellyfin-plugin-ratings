@@ -13,7 +13,7 @@
         "changelog": "Latest Media lists a movie added to an existing collection, even with \"Group movies into collections\" switched on (thanks @huiitre, #110). Library permissions are enforced in every list of titles (recent activity, top rated, search, Latest Media, profiles, rating lists, sorted library), so a user without access to a library no longer sees its titles or posters. Several files under one title arriving together send one new-media notification instead of one each. Sorting by IMDb rating, release date or date added loads one page at a time. Background checks for messages and requests pause while the tab is hidden.",
         "targetAbi": "10.11.0.0",
         "sourceUrl": "https://github.com/K3ntas/jellyfin-plugin-ratings/releases/download/v1.0.407.0/Jellyfin.Plugin.Ratings_1.0.407.0.zip",
-        "checksum": "0123456789abcdef0123456789abcdef",
+        "checksum": "c48a02d444a4c510dd53991b04f8c80d",
         "timestamp": "2026-12-30T21:00:00Z"
       },
       {
