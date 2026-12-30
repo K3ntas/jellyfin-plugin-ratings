@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/K3ntas/jellyfin-plugin-ratings/main/images/logo.png",
     "versions": [
       {
+        "version": "2.0.432.0",
+        "changelog": "Library permissions are now really enforced everywhere the plugin lists titles: recent activity, top rated, search, Latest Media, profiles, rating lists and the sorted library. A user without access to a library no longer sees titles or posters from it. Includes everything from 2.0.431.0 (Latest Media collections fix from #110, one notification per title, faster sorted library, lighter background polling).",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/K3ntas/jellyfin-plugin-ratings/releases/download/v2.0.432.0/Jellyfin.Plugin.Ratings_2.0.432.0.zip",
+        "checksum": "0123456789abcdef0123456789abcdef",
+        "timestamp": "2026-12-30T21:00:00Z"
+      },
+      {
         "version": "2.0.431.0",
         "changelog": "Latest Media lists a movie added to an existing collection, even with \"Group movies into collections\" switched on (thanks @huiitre, #110). Several files under one movie title arriving together now send one new-media notification instead of one each. Sorting the library by IMDb rating, release date or date added loads one page at a time instead of the whole library (about 2.6 s per page before). Rating lists, profiles and the sorted library no longer show titles from libraries the viewer cannot open. Background checks for direct messages and request updates pause while the tab is hidden.",
         "targetAbi": "10.11.0.0",
