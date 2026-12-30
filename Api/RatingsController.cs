@@ -714,10 +714,19 @@ namespace Jellyfin.Plugin.Ratings.Api
                 var ids = list.Select(r => r.ItemId).Where(id => id != Guid.Empty).Distinct().ToArray();
                 if (ids.Length > 0)
                 {
-                    var query = new MediaBrowser.Controller.Entities.InternalItemsQuery { ItemIds = ids };
+                    // As the viewer, so ratings of titles in libraries they cannot open are dropped
+                    // like removed media instead of showing the title and poster.
+                    var viewer = viewerId == Guid.Empty ? null : _userManager.GetUserById(viewerId);
+                    var query = viewer != null
+                        ? new MediaBrowser.Controller.Entities.InternalItemsQuery(viewer) { ItemIds = ids }
+                        : new MediaBrowser.Controller.Entities.InternalItemsQuery { ItemIds = ids };
                     foreach (var it in _libraryManager.GetItemList(query))
                     {
-                        itemMap[it.Id] = it;
+                        // ItemIds queries skip Jellyfin's library filter, so check each item.
+                        if (viewer == null || CanOpen(viewer, it))
+                        {
+                            itemMap[it.Id] = it;
+                        }
                     }
                 }
             }
@@ -961,7 +970,7 @@ namespace Jellyfin.Plugin.Ratings.Api
                 {
                     ItemIds = ids.ToArray(),
                     User = searchUser,
-                });
+                }).Where(i => searchUser == null || CanOpen(searchUser, i)).ToList();
 
                 // Preserve the ranking from the index rather than the library's own ordering.
                 var order = ids.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => x.i);
@@ -1525,6 +1534,17 @@ namespace Jellyfin.Plugin.Ratings.Api
                 HashSet<Guid>? libraryItemIds = null;
                 if (!string.IsNullOrEmpty(parentId) && Guid.TryParse(parentId, out var parsedParentId))
                 {
+                    // Jellyfin drops the account's library filter once a ParentId is given, so a
+                    // library id the account cannot open must be refused here. Grouped views
+                    // (UserView) are built per account by Jellyfin from folders it may open.
+                    var parentItem = _libraryManager.GetItemById(parsedParentId);
+                    if (sortUser != null && parentItem != null
+                        && parentItem is not MediaBrowser.Controller.Entities.UserView
+                        && !CanOpen(sortUser, parentItem))
+                    {
+                        return Ok(new { items = new List<object>(), totalCount = 0, page, limit });
+                    }
+
                     parentGuid = parsedParentId;
                     // Get all items from this library to filter ratings
                     var libraryQuery = new MediaBrowser.Controller.Entities.InternalItemsQuery
@@ -1566,6 +1586,19 @@ namespace Jellyfin.Plugin.Ratings.Api
                             .ToDictionary(kv => kv.Key, kv => kv.Value);
                     }
 
+                    // Only titles this account can open count towards the list and its page total.
+                    if (itemRatings.Count > 0 && libraryItemIds == null)
+                    {
+                        // ItemIds queries skip Jellyfin's library filter, so each item is checked.
+                        var visible = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
+                        {
+                            User = sortUser,
+                            ItemIds = itemRatings.Keys.ToArray(),
+                            IncludeItemTypes = new[] { Jellyfin.Data.Enums.BaseItemKind.Movie, Jellyfin.Data.Enums.BaseItemKind.Series, Jellyfin.Data.Enums.BaseItemKind.MusicVideo }
+                        }).Where(i => sortUser == null || CanOpen(sortUser, i)).Select(i => i.Id).ToHashSet();
+                        itemRatings = itemRatings.Where(kv => visible.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+                    }
+
                     if (itemRatings.Count == 0)
                     {
                         return Ok(new { items = new List<object>(), totalCount = 0, page, limit });
@@ -1582,8 +1615,12 @@ namespace Jellyfin.Plugin.Ratings.Api
                     var pageIds = sortedIds.Skip((page - 1) * limit).Take(limit).ToArray();
 
                     // Fetch item details from Jellyfin for this page only
+                    // User on the query so Jellyfin applies this account's library access: without
+                    // it, rated titles from libraries the account cannot open (a kids' account and
+                    // the adults' library, say) came back with their names and posters.
                     var query = new MediaBrowser.Controller.Entities.InternalItemsQuery
                     {
+                        User = sortUser,
                         ItemIds = pageIds,
                         IncludeItemTypes = new[] { Jellyfin.Data.Enums.BaseItemKind.Movie, Jellyfin.Data.Enums.BaseItemKind.Series, Jellyfin.Data.Enums.BaseItemKind.MusicVideo }
                     };
@@ -1637,30 +1674,47 @@ namespace Jellyfin.Plugin.Ratings.Api
                         query.ParentId = parentGuid.Value;
                     }
 
-                    var items = _libraryManager.GetItemList(query);
-
-                    // Sort by requested field
-                    IEnumerable<MediaBrowser.Controller.Entities.BaseItem> sorted = sortBy switch
+                    // imdb / release / added are columns Jellyfin's database can order by itself,
+                    // so it sorts and pages there: one page of items is loaded instead of the whole
+                    // library on every page turn (about 2.6 s per page on a 1,500-title library).
+                    // Nulls land where the old in-memory "?? -1 / MinValue" put them: last when
+                    // descending, first when ascending. SortName breaks ties so pages stay stable.
+                    var nativeSort = sortBy switch
                     {
-                        "imdb" => direction == "desc"
-                            ? items.OrderByDescending(i => i.CommunityRating ?? -1)
-                            : items.OrderBy(i => i.CommunityRating ?? -1),
-                        "release" => direction == "desc"
-                            ? items.OrderByDescending(i => i.PremiereDate ?? DateTime.MinValue)
-                            : items.OrderBy(i => i.PremiereDate ?? DateTime.MinValue),
-                        "added" => direction == "desc"
-                            ? items.OrderByDescending(i => i.DateCreated)
-                            : items.OrderBy(i => i.DateCreated),
-                        _ => items.OrderByDescending(i => allRatings.TryGetValue(i.Id, out var r) ? r.AverageRating : -1)
+                        "imdb" => (Jellyfin.Data.Enums.ItemSortBy?)Jellyfin.Data.Enums.ItemSortBy.CommunityRating,
+                        "release" => Jellyfin.Data.Enums.ItemSortBy.PremiereDate,
+                        "added" => Jellyfin.Data.Enums.ItemSortBy.DateCreated,
+                        _ => null
                     };
 
-                    var sortedList = sorted.ToList();
-                    totalCount = sortedList.Count;
+                    IEnumerable<MediaBrowser.Controller.Entities.BaseItem> pageItems;
+                    if (nativeSort.HasValue)
+                    {
+                        var order = direction == "desc"
+                            ? Jellyfin.Database.Implementations.Enums.SortOrder.Descending
+                            : Jellyfin.Database.Implementations.Enums.SortOrder.Ascending;
+                        query.OrderBy = new[]
+                        {
+                            (nativeSort.Value, order),
+                            (Jellyfin.Data.Enums.ItemSortBy.SortName, Jellyfin.Database.Implementations.Enums.SortOrder.Ascending)
+                        };
+                        query.StartIndex = (page - 1) * limit;
+                        query.Limit = limit;
+                        query.EnableTotalRecordCount = true;
+                        var result = _libraryManager.GetItemsResult(query);
+                        totalCount = result.TotalRecordCount;
+                        pageItems = result.Items;
+                    }
+                    else
+                    {
+                        // Unknown sort: by this plugin's community rating, which only exists here.
+                        var items = _libraryManager.GetItemList(query);
+                        var sortedList = items.OrderByDescending(i => allRatings.TryGetValue(i.Id, out var r) ? r.AverageRating : -1).ToList();
+                        totalCount = sortedList.Count;
+                        pageItems = sortedList.Skip((page - 1) * limit).Take(limit);
+                    }
 
-                    // Paginate
-                    sortedItems = sortedList
-                        .Skip((page - 1) * limit)
-                        .Take(limit)
+                    sortedItems = pageItems
                         .Select(item => new
                         {
                             Id = item.Id.ToString("N"),
@@ -1679,7 +1733,7 @@ namespace Jellyfin.Plugin.Ratings.Api
                         .ToList();
                 }
 
-                _logger.LogInformation(
+                _logger.LogDebug(
                     "SortedLibrary sortBy={SortBy} dir={Direction} user={UserId} page={Page} totalCount={TotalCount} returnedOnPage={Returned}",
                     sortBy, direction, userId, page, totalCount, sortedItems.Count);
 
@@ -2655,17 +2709,21 @@ namespace Jellyfin.Plugin.Ratings.Api
                 try
                 {
                     var ids = newest.Select(n => n.ItemId).Distinct().ToArray();
+                    var latestViewer = _userManager.GetUserById(await GetAuthenticatedUserIdAsync().ConfigureAwait(false));
                     foreach (var item in _libraryManager.GetItemList(
                         // Scoped to the caller so announcements cannot reveal titles from
                         // libraries this account is not permitted to browse.
                         new MediaBrowser.Controller.Entities.InternalItemsQuery
                         {
                             ItemIds = ids,
-                            User = _userManager.GetUserById(
-                                await GetAuthenticatedUserIdAsync().ConfigureAwait(false)),
+                            User = latestViewer,
                         }))
                     {
-                        itemMap[item.Id] = item;
+                        // ItemIds queries skip Jellyfin's library filter, so check each item.
+                        if (latestViewer == null || CanOpen(latestViewer, item))
+                        {
+                            itemMap[item.Id] = item;
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -2959,11 +3017,12 @@ namespace Jellyfin.Plugin.Ratings.Api
                 }
 
                 // Scoped to the caller, like Latest Media itself.
+                var firstSeenUser = _userManager.GetUserById(userId);
                 var items = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
                 {
                     ItemIds = ids,
-                    User = _userManager.GetUserById(userId),
-                });
+                    User = firstSeenUser,
+                }).Where(i => firstSeenUser == null || CanOpen(firstSeenUser, i)).ToList();
 
                 var keyById = new Dictionary<Guid, string>();
                 foreach (var item in items)
@@ -5415,9 +5474,10 @@ namespace Jellyfin.Plugin.Ratings.Api
         /// ratings. That is fine when the caller already supplied the id of an item they are
         /// looking at, but the aggregate feeds (recent activity, top rated, items by rating) turn
         /// ids from *other* people's activity into titles, so any signed-in account could read the
-        /// names and posters of things in libraries it cannot browse. Putting the user on the
-        /// query makes Jellyfin apply that account's rules, which is the same idiom the search and
-        /// sorted-library endpoints use.
+        /// names and posters of things in libraries it cannot browse. A user on an ItemIds query is
+        /// NOT enough: Jellyfin only adds the account's library filter when no ItemIds are given
+        /// (LibraryManager.AddUserToQuery), so every item is checked with IsVisibleStandalone, the
+        /// same test Jellyfin runs when the account opens an item directly.
         /// Resolved in chunks so a large feed cannot build one enormous id list.
         /// </remarks>
         /// <param name="userId">The requesting account.</param>
@@ -5446,11 +5506,35 @@ namespace Jellyfin.Plugin.Ratings.Api
                 foreach (var item in _libraryManager.GetItemList(
                     new MediaBrowser.Controller.Entities.InternalItemsQuery(user) { ItemIds = slice }))
                 {
-                    visible.Add(item.Id);
+                    if (CanOpen(user, item))
+                    {
+                        visible.Add(item.Id);
+                    }
                 }
             }
 
             return visible;
+        }
+
+        /// <summary>
+        /// Whether an account may open an item, by Jellyfin's own rule (library access, parental
+        /// rating, blocked tags). Queries that pass ItemIds skip Jellyfin's library filter, so
+        /// results of those must go through this.
+        /// </summary>
+        /// <param name="user">The account.</param>
+        /// <param name="item">The item.</param>
+        /// <returns>True when the account can open the item.</returns>
+        internal static bool CanOpen(Jellyfin.Database.Implementations.Entities.User user, MediaBrowser.Controller.Entities.BaseItem item)
+        {
+            try
+            {
+                return item.IsVisibleStandalone(user);
+            }
+            catch
+            {
+                // An item whose parents cannot be resolved is left out rather than shown unchecked.
+                return false;
+            }
         }
 
         #region Admin - Orphaned trickplay data
@@ -7234,7 +7318,7 @@ namespace Jellyfin.Plugin.Ratings.Api
             var item = dto.ItemId == Guid.Empty || requester == null
                 ? null
                 : _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery(requester) { ItemIds = new[] { dto.ItemId } })
-                    .FirstOrDefault();
+                    .FirstOrDefault(i => CanOpen(requester, i));
             if (item == null)
             {
                 return BadRequest(new { error = "Item not found" });
@@ -7685,7 +7769,12 @@ namespace Jellyfin.Plugin.Ratings.Api
         /// <returns>User ID.</returns>
         public static Guid GetUserId(this System.Security.Claims.ClaimsPrincipal principal)
         {
-            var userId = principal.FindFirst("Jellyfin.UserId")?.Value;
+            // Jellyfin's claim is "Jellyfin-UserId" (InternalClaimTypes.UserId). This used to read
+            // "Jellyfin.UserId", which never exists, so it always returned Empty: callers fell back
+            // to a token lookup, but the activity feeds took Empty as "API key" and skipped the
+            // library-permission check. The old name is still read in case anything set it.
+            var userId = principal.FindFirst("Jellyfin-UserId")?.Value
+                ?? principal.FindFirst("Jellyfin.UserId")?.Value;
             return Guid.TryParse(userId, out var id) ? id : Guid.Empty;
         }
     }
